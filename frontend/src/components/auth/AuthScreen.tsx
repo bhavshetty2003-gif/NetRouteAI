@@ -7,7 +7,6 @@ import type { AuthUser } from '../../utils/auth';
 
 type Mode = 'login' | 'register' | 'forgot';
 
-/** A Google identity that has been verified but has no account yet. */
 export interface GooglePending {
   pending_token: string;
   email: string;
@@ -19,19 +18,6 @@ interface AuthScreenProps {
   onClose: () => void;
 }
 
-/**
- * The single entry point for signing in or registering.
- *
- * It owns which panel is showing so that "create an account", "forgot password"
- * and "already registered?" are navigable from inside the overlay, instead of
- * being three separate modals the home page has to keep in sync.
- *
- * It also holds the pending Google identity. When someone signs in with Google
- * and no account exists yet, the verified email and name have to survive the hop
- * from the login panel to the register panel -- otherwise the user is asked for
- * the same email again and the backend rejects the second attempt as a
- * duplicate.
- */
 export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, onClose }) => {
   const [mode, setMode] = useState<Mode>('login');
   const [googlePending, setGooglePending] = useState<GooglePending | null>(null);
@@ -52,8 +38,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, onClose
       role="dialog"
       aria-modal="true"
       onClick={(event) => {
-        // Only a click on the backdrop itself dismisses, so a click that
-        // started inside a panel and ended outside does not close it.
         if (event.target === event.currentTarget) onClose();
       }}
     >
@@ -82,7 +66,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, onClose
   );
 };
 
-/** Shown while the stored session token is being checked, before anything is known. */
 export const AuthLoading: React.FC = () => (
   <div className="min-h-screen bg-base text-ink flex items-center justify-center p-4 bg-grid-pattern">
     <div className="w-full max-w-md bg-panel border border-line rounded-2xl shadow-2xl p-6 space-y-5">

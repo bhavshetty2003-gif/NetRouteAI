@@ -35,6 +35,7 @@ Support) and Obsidian all render these natively.
 | 20 | [Theme + contrast audit](#20-theme--contrast-audit) | `frontend/src/utils/theme.ts`, `scripts/audit_contrast.py` |
 | 21 | [Endpoint → algorithm map](#21-endpoint--algorithm-map) | `backend/main.py` |
 | 22 | [The repair path — a machine that is already broken](#22-the-repair-path--a-machine-that-is-already-broken) | `backend/lab_doctor.py` |
+| 23 | [Canvas animation — the measured path first](#23-canvas-animation--the-measured-path-first) | `frontend/src/utils/forwardingStore.ts`, `frontend/src/utils/networkRouting.ts` |
 
 ---
 
@@ -1621,6 +1622,48 @@ turns up.
 `netrouteai_n` name prefix. A name match on `"netrouteai"` would also match
 `netrouteai-app_default` — the network the running UI depends on — and the
 doctor would take the application down with it.
+
+---
+
+## 23. Canvas animation — the measured path first
+
+`frontend/src/utils/forwardingStore.ts` · `frontend/src/utils/networkRouting.ts:routeAlongPath` ·
+`frontend/src/components/views/AnalyticsView.tsx:run` · `frontend/src/App.tsx:handleStartSimulation`
+
+```mermaid
+flowchart TD
+    RUN["Analytics run<br/>POST /api/analytics/live"] --> TRACE{"path_taken complete?<br/>(every hop answered)"}
+    TRACE -- no --> NOWRITE["do NOT store — a gap is an unknown<br/>chain, not a shorter one"]
+    TRACE -- yes --> STORE["recordMeasuredForwarding<br/>{source → destination, method, chain}<br/>ORDERED pair: forwarding is asymmetric"]
+
+    STORE --> SEND["designer — Send or packet generator"]
+    SEND --> LOOKUP["getMeasuredForwarding(s, d)"]
+    LOOKUP --> WALK{"chain still maps onto<br/>active cables on this canvas?"}
+    WALK -- yes --> MEASURED["routeAlongPath → basis 'measured'<br/>the packet follows what the routers forward"]
+    WALK -- no --> PREVIEW["discoverRoute BFS → basis 'canvas'<br/>shortest-hop preview, named as one"]
+
+    DEPLOY["deploy / teardown / account change"] --> CLEAR["clearMeasuredForwarding —<br/>the lab was rebuilt or belongs to<br/>somebody else"]
+    FAIL["a measurement that failed<br/>(or was superseded)"] --> FORGET["forgetMeasuredForwarding(s, d) —<br/>the previous chain is not this run's"]
+```
+
+### Why the measured chain beats the shortest-hop walk
+
+Applying a method on the Analytics page pins the **routers**, not the canvas. The
+designer's animation is a BFS over the drawn cables, so it used to animate the
+fewest-hops path regardless of what had just been installed: apply AI, send a
+packet, and the packet still travelled the old way. `path_taken` is the only
+field that says where packets really went, so the animation now takes that chain
+whenever the pair has one.
+
+### Why the pair is ordered, and why a rebuild clears it
+
+A trace for R1 → R9 says nothing about R9 → R1 — real forwarding can be
+asymmetric — so the store is keyed on the ordered pair and a reversed chain is
+never assumed. A deploy or teardown rebuilds the routers, and a sign-in can be a
+different account, so both clear the store; a page reload simply has no stored
+chain, and the animation falls back to its preview and says so. The banner and
+the transmission log name the basis (`measured` vs `canvas`) so a preview can
+never be read as a reading.
 
 ---
 

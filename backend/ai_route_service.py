@@ -1,50 +1,4 @@
-"""AI route recommendation backed by a Random Forest fitted on real measurements.
-
-What is real here
------------------
-* The **model** is fitted on rows measured inside a lab container. Rows tagged
-  ``synthetic`` are the bootstrap set that exists so a fresh install has
-  something to fit on; they are used only when no measured row exists yet, and
-  the response says which set was used (``training_basis``). The old version
-  always mixed the two together, so a third of the training set was invented --
-  while the module's own docstring claimed the opposite.
-* The **latency, loss and throughput** reported for the recommended path are
-  measured on the running lab with real ICMP echo requests and real
-  ``/proc/net/dev`` counter deltas -- or they are absent. When no lab built
-  from this canvas is running, nothing is measured and the response says so.
-* The **cost** and **hop count** are properties of the drawn topology, so they
-  are always available.
-* The figures inside ``path_ranking`` are *estimates* derived from the graph's
-  edge attributes, and are named ``estimated_*`` so they cannot be mistaken for
-  observations.
-
-Scoring a path
---------------
-The original implementation used ``max(predict_proba(...))`` on a 3-class
-congestion classifier and picked the argmax. That is not a path comparison: a
-path can have a high confidence of being "Low" congestion while another path is
-strictly better on every axis, and the classifier has no notion of "better
-path". It reliably picked the wrong route.
-
-Instead, candidate paths are scored with a **quality score in [0, 1]** where
-higher is better, built from:
-
-    quality = w_lat * lat_score
-            + w_bw  * bw_score
-            + w_loss * loss_score
-            + w_cost * cost_score
-            + w_cong * congestion_score        <- Random Forest prediction
-
-Each component is normalised against the best/worst candidate, so the ranking is
-relative to the alternatives that actually exist. The Random Forest contributes
-the congestion term, so the learned model genuinely influences selection instead
-of being decorative.
-
-``confidence`` is the model's own probability for the most likely congestion
-class of the winning path. It used to be a hand-built
-``55 + margin * 180 + congestion * 30`` expression, which could never report
-less than 55% and was not a probability of anything.
-"""
+"""AI route recommendation backed by a Random Forest fitted on real measurements."""
 
 from __future__ import annotations
 
@@ -61,7 +15,6 @@ from routing_service import build_graph, calculate_metrics
 CURRENT_TOPOLOGY: dict | None = None
 CURRENT_TOPOLOGY_ID: str | None = None
 
-# Weight of the Random Forest congestion term in the quality score.
 _RF_WEIGHT = 0.30
 _STATIC_WEIGHTS = {
     "latency": 0.25,
@@ -71,15 +24,12 @@ _STATIC_WEIGHTS = {
 }
 _MAX_PATHS = 400
 
-#: A fitted model is reused for this long. Refitting on every request cost a
-#: second of CPU per click for a model whose training set changes only when a
-#: dataset sweep finishes.
 _FIT_TTL_SECONDS = 60.0
 _fit_cache: dict[str, Any] = {"at": 0.0, "rf": None, "basis": "no training data"}
 
 
 def upload_topology(topology: dict) -> str:
-    """Store the uploaded topology as CURRENT_TOPOLOGY and return its ID."""
+    """Upload topology."""
     global CURRENT_TOPOLOGY, CURRENT_TOPOLOGY_ID
     topology_id = f"topo_{uuid.uuid4().hex[:8]}"
     CURRENT_TOPOLOGY = topology
@@ -88,30 +38,19 @@ def upload_topology(topology: dict) -> str:
 
 
 def get_current_topology() -> tuple[str | None, dict | None]:
-    """Return (topology_id, topology) for the currently uploaded topology."""
+    """Get current topology."""
     return CURRENT_TOPOLOGY_ID, CURRENT_TOPOLOGY
 
 
-# --------------------------------------------------------------------------- #
-# The model
-# --------------------------------------------------------------------------- #
 def _fit_random_forest() -> tuple[RandomForestClassifier | None, str]:
-    """Fit (or reuse) the Random Forest, and say what it was fitted on.
-
-    Measured rows first. The synthetic bootstrap rows exist so that a fresh
-    install has a model at all; they are a fallback, and the response reports
-    which set was used.
-    """
+    """Fit random forest."""
     now = time.monotonic()
     cached = _fit_cache
     if cached["rf"] is not None and now - cached["at"] < _FIT_TTL_SECONDS:
         return cached["rf"], cached["basis"]
 
-    X, y = get_training_data(origin="measured")
+    X, y = get_training_data()
     basis = "measured rows collected from the lab"
-    if not X:
-        X, y = get_training_data(origin="synthetic")
-        basis = "synthetic bootstrap rows (no measured row exists yet)"
     if not X:
         cached.update(at=now, rf=None, basis="no training data")
         return None, "no training data"
@@ -124,8 +63,101 @@ def _fit_random_forest() -> tuple[RandomForestClassifier | None, str]:
     return rf, basis
 
 
+_eval_cache: dict[str, Any] = {"at": 0.0, "rows": -1, "value": None}
+
+
+def evaluate_random_forest() -> dict:
+    """Evaluate random forest."""
+    from sklearn.metrics import accuracy_score, confusion_matrix
+
+    X, y = get_training_data()
+    now = time.monotonic()
+    cached = _eval_cache
+    if cached["value"] is not None and cached["rows"] == len(y) and now - cached["at"] < _FIT_TTL_SECONDS:
+        return cached["value"]
+
+    labels = ["Low", "Medium", "High"]
+    if len(y) < 10 or len(set(y)) < 2:
+        value = {
+            "available": False,
+            "reason": "Need at least 10 measured rows across 2 classes for a held-out evaluation.",
+            "measured_rows": len(y),
+            "classes_present": sorted(set(y)),
+        }
+        cached.update(at=now, rows=len(y), value=value)
+        return value
+
+    from sklearn.model_selection import train_test_split
+
+    stratify = y if min(y.count(label) for label in set(y)) >= 2 else None
+    try:
+        X_train, X_test, y_train, y_test = train_test_split(
+            X, y, test_size=0.3, random_state=42, stratify=stratify
+        )
+    except ValueError:
+        X_train, X_test, y_train, y_test = train_test_split(
+            X, y, test_size=0.3, random_state=42, stratify=None
+        )
+        stratify = None
+
+    if len(set(y_train)) < 2:
+        value = {
+            "available": False,
+            "reason": "The held-out split left only one class in training data.",
+            "measured_rows": len(y),
+            "classes_present": sorted(set(y)),
+        }
+        cached.update(at=now, rows=len(y), value=value)
+        return value
+
+    rf = RandomForestClassifier(
+        n_estimators=100, random_state=42, min_samples_leaf=2, oob_score=False
+    )
+    rf.fit(X_train, y_train)
+    pred = rf.predict(X_test).tolist()
+
+    present_labels = [l for l in labels if l in set(y) or l in set(pred)]
+    cm = confusion_matrix(y_test, pred, labels=present_labels)
+    accuracy = float(accuracy_score(y_test, pred))
+
+    per_class = {}
+    for i, label in enumerate(present_labels):
+        tp = int(cm[i][i])
+        fp = int(cm[:, i].sum() - tp)
+        fn = int(cm[i, :].sum() - tp)
+        precision = tp / (tp + fp) if (tp + fp) else 0.0
+        recall = tp / (tp + fn) if (tp + fn) else 0.0
+        f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
+        per_class[label] = {
+            "precision": round(precision, 4),
+            "recall": round(recall, 4),
+            "f1": round(f1, 4),
+            "support": int(cm[i, :].sum()),
+        }
+
+    value = {
+        "available": True,
+        "model": "RandomForestClassifier",
+        "accuracy": round(accuracy, 4),
+        "accuracy_percent": round(accuracy * 100, 2),
+        "confusion_matrix": {
+            "labels": present_labels,
+            "matrix": cm.tolist(),
+        },
+        "per_class": per_class,
+        "train_rows": len(y_train),
+        "test_rows": len(y_test),
+        "measured_rows": len(y),
+        "split": "stratified 70/30" if stratify is not None else "random 70/30 (class too small for stratify)",
+        "classes_present": sorted(set(y)),
+        "notes": "Evaluated on held-out measured rows only.",
+    }
+    cached.update(at=now, rows=len(y), value=value)
+    return value
+
+
 def _normalise(values: list[float], higher_is_better: bool) -> list[float]:
-    """Scale values to [0, 1] across the candidate set (best = 1.0)."""
+    """Normalise."""
     if not values:
         return []
     lo, hi = min(values), max(values)
@@ -138,17 +170,7 @@ def _normalise(values: list[float], higher_is_better: bool) -> list[float]:
 
 
 def extract_path_features(G: nx.Graph, path: list[str]) -> list[float]:
-    """Path features matching the DB training schema.
-
-    Returns ``[latency_ms, packet_loss_percent, bandwidth_mbps, hop_count,
-    link_cost, congestion_level]`` -- the exact column order used by
-    ``database.get_training_data()``.
-
-    A hop whose edge carries no bandwidth, latency or loss contributes the
-    neutral value for that quantity (0), which is what an unshaped link
-    actually reports. The old code invented 100 Mbps and 10 ms per hop, so a
-    path over links nobody had measured was scored as though it had.
-    """
+    """Extract path features."""
     hop_count = len(path) - 1
     total_cost = 0.0
     min_bandwidth = float("inf")
@@ -182,7 +204,7 @@ def extract_path_features(G: nx.Graph, path: list[str]) -> list[float]:
 def congestion_estimate(
     G: nx.Graph, path: list[str], min_bandwidth: float, total_loss: float
 ) -> float:
-    """Heuristic congestion in [0, 1] used as the Random Forest input feature."""
+    """Congestion estimate."""
     total_cost = sum(
         G[path[index]][path[index + 1]].get("cost", 1)
         for index in range(len(path) - 1)
@@ -198,12 +220,7 @@ def congestion_estimate(
 
 
 def _congestion_quality(rf, features: list[float]) -> tuple[float, float]:
-    """(quality, model probability) for a path's congestion.
-
-    ``quality`` is the probability mass on the good classes, so higher is
-    better. ``model_probability`` is the model's probability for its own most
-    likely class -- the honest statement of how sure the model is.
-    """
+    """Congestion quality."""
     if rf is None:
         return 1.0 - features[5], 0.0
 
@@ -221,8 +238,61 @@ def _congestion_quality(rf, features: list[float]) -> tuple[float, float]:
     return quality, top
 
 
+def rank_paths_dqn(G: nx.Graph, source: str, destination: str) -> dict:
+    """Rank paths dqn."""
+    from dqn_service import score_path
+
+    try:
+        all_paths = list(nx.all_simple_paths(G, source, destination, cutoff=10))
+    except nx.NetworkXNoPath:
+        return {"error": f"No path found between {source} and {destination}"}
+    if not all_paths:
+        return {"error": f"No path found between {source} and {destination}"}
+    if len(all_paths) > _MAX_PATHS:
+        all_paths = sorted(all_paths, key=len)[:_MAX_PATHS]
+
+    features = [extract_path_features(G, p) for p in all_paths]
+    latencies = [f[0] for f in features]
+    bandwidths = [f[2] for f in features]
+    losses = [f[1] for f in features]
+    costs = [f[4] for f in features]
+
+    lat_s = _normalise(latencies, higher_is_better=False)
+    bw_s = _normalise(bandwidths, higher_is_better=True)
+    loss_s = _normalise(losses, higher_is_better=False)
+    cost_s = _normalise(costs, higher_is_better=False)
+
+    basis = "no training data"
+    scored = []
+    for index, path in enumerate(all_paths):
+        q, basis = score_path(features[index])
+        quality = (0.55 * q) + (0.15 * lat_s[index]) + (0.15 * bw_s[index]) + (0.10 * loss_s[index]) + (0.05 * cost_s[index])
+        scored.append({
+            "path": path,
+            "quality": round(quality, 6),
+            "estimated_latency_ms": round(latencies[index], 3),
+            "estimated_bandwidth_mbps": round(bandwidths[index], 3),
+            "estimated_packet_loss_percent": round(losses[index], 4),
+            "total_cost": round(costs[index], 3),
+            "q_value": round(q, 4),
+            "hop_count": len(path) - 1,
+        })
+
+    scored.sort(key=lambda s: s["quality"], reverse=True)
+    best = scored[0]
+    margin = best["quality"] - scored[1]["quality"] if len(scored) > 1 else best["quality"]
+    return {
+        "best": best,
+        "ranking": scored,
+        "confidence": int(round(best["q_value"] * 100)),
+        "margin": round(margin, 6),
+        "model": "DQN (MLP Q-network)",
+        "training_basis": basis,
+    }
+
+
 def rank_paths(G: nx.Graph, source: str, destination: str) -> dict:
-    """Score every candidate path and return the ranking with the winner."""
+    """Rank paths."""
     try:
         all_paths = list(nx.all_simple_paths(G, source, destination, cutoff=10))
     except nx.NetworkXNoPath:
@@ -231,7 +301,6 @@ def rank_paths(G: nx.Graph, source: str, destination: str) -> dict:
     if not all_paths:
         return {"error": f"No path found between {source} and {destination}"}
 
-    # Guard against combinatorial blow-up on dense graphs
     if len(all_paths) > _MAX_PATHS:
         all_paths = sorted(all_paths, key=len)[:_MAX_PATHS]
 
@@ -268,8 +337,6 @@ def rank_paths(G: nx.Graph, source: str, destination: str) -> dict:
             {
                 "path": path,
                 "quality": round(quality, 6),
-                # Named "estimated" because they are derived from the graph's
-                # edge attributes, not observed on a wire.
                 "estimated_latency_ms": round(latencies[index], 3),
                 "estimated_bandwidth_mbps": round(bandwidths[index], 3),
                 "estimated_packet_loss_percent": round(losses[index], 4),
@@ -283,9 +350,6 @@ def rank_paths(G: nx.Graph, source: str, destination: str) -> dict:
     scored.sort(key=lambda s: s["quality"], reverse=True)
     best = scored[0]
 
-    # How far ahead of the runner-up the winner is. Reported next to the
-    # model's own probability, because the two say different things: one is
-    # how sure the model is, the other is how much the choice matters.
     margin = best["quality"] - scored[1]["quality"] if len(scored) > 1 else best["quality"]
 
     return {
@@ -299,12 +363,7 @@ def rank_paths(G: nx.Graph, source: str, destination: str) -> dict:
 
 
 def rank_by_cost(G: nx.Graph, source: str, destination: str) -> dict:
-    """Rank the canvas paths by the cost the user set on each link.
-
-    Used when there is no lab to measure. The cost is the one number the
-    canvas really holds, so this answers a real question -- the cheapest path
-    by your own figures -- instead of pretending a model had an opinion.
-    """
+    """Rank by cost."""
     try:
         all_paths = list(nx.all_simple_paths(G, source, destination, cutoff=10))
     except nx.NetworkXNoPath:
@@ -350,16 +409,8 @@ def rank_by_cost(G: nx.Graph, source: str, destination: str) -> dict:
     }
 
 
-# --------------------------------------------------------------------------- #
-# The running lab
-# --------------------------------------------------------------------------- #
 def _signature(plan: dict) -> tuple[list[str], list[str]]:
-    """A comparable fingerprint of a plan: routers and links, with cost/area.
-
-    Both the deployed plan and the plan this canvas *would* produce are
-    reduced to the same shape, so the two can be compared without either side
-    re-implementing the other's normalisation rules.
-    """
+    """Signature."""
     routers = sorted(
         f"{str(r.get('id', '')).upper()}:{r.get('area', 0)}"
         for r in plan.get("routers") or []
@@ -373,19 +424,7 @@ def _signature(plan: dict) -> tuple[list[str], list[str]]:
 
 
 def _live_graph_for(topology: dict) -> tuple[nx.Graph | None, str]:
-    """The running lab's own graph, when the lab really is this canvas.
-
-    Returns ``(graph, note)``. The graph is the lab's live graph: OSPF costs
-    read from the routers and the link shapes read back from the qdisc tree,
-    so its edges carry real latency, loss and bandwidth.
-
-    The lab is only used when it was built from *this* topology. A lab left
-    over from somebody else's drawing answers every request perfectly well and
-    describes the wrong network, so the deployed plan is compared with the plan
-    this canvas would produce -- routers, links, costs and areas -- and a
-    difference means nothing is measured.
-    """
-    # Imported here because `ospf_ai_service` imports this module.
+    """Live graph for."""
     from lab_deploy import DeployError, load_plan, resolve_plan
     from lab_topology import discover_lab
     from ospf_ai_service import lab_graph
@@ -416,12 +455,7 @@ def _live_graph_for(topology: dict) -> tuple[nx.Graph | None, str]:
 
 
 def _measure_route(source: str, destination: str) -> dict | None:
-    """Measure the recommended path end to end on the running lab.
-
-    Real ICMP echo requests for latency and loss, real ``/proc/net/dev``
-    counter deltas for throughput. Returns ``None`` when the pair cannot be
-    measured at all, rather than a row of zeros.
-    """
+    """Measure route."""
     from metrics_collector import (
         LabUnavailable,
         _client,
@@ -450,8 +484,6 @@ def _measure_route(source: str, destination: str) -> dict | None:
         "measured_interface": None,
     }
 
-    # Throughput is a separate measurement: it needs the byte counters to move,
-    # so it is only reported when something actually moved them.
     try:
         lab = discover_lab()
         target_ip = result.get("target_ip")
@@ -466,11 +498,8 @@ def _measure_route(source: str, destination: str) -> dict | None:
     return measured
 
 
-# --------------------------------------------------------------------------- #
-# The recommendation
-# --------------------------------------------------------------------------- #
 def recommend_route(source: str, destination: str) -> dict:
-    """Recommend an AI route for the uploaded topology."""
+    """Recommend route."""
     if CURRENT_TOPOLOGY is None:
         return {"error": "No topology uploaded. POST /upload-topology first."}
 

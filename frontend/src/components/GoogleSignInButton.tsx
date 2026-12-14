@@ -1,18 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-/* ------------------------------------------------------------------ *
- * Google Identity Services button.
- *
- * Google renders this button inside an iframe it controls, so the markup is
- * Google's and not ours -- we only supply a host element and the client id.
- * The client id arrives as a prop from `/api/auth/config` rather than being
- * written into the bundle, so there is exactly one place to configure it.
- *
- * The parent renders nothing at all when `clientId` is empty. That is
- * deliberate: a "Continue with Google" button that cannot work is worse than no
- * button, and it would put a broken control on the page for every developer who
- * has not set up a Google Cloud project yet.
- * ------------------------------------------------------------------ */
 
 const GIS_SRC = 'https://accounts.google.com/gsi/client';
 
@@ -31,7 +18,6 @@ declare global {
 
 let gisPromise: Promise<void> | null = null;
 
-/** Load the GIS script once per page, however many buttons ask for it. */
 function loadGis(): Promise<void> {
   if (window.google?.accounts?.id) return Promise.resolve();
   if (gisPromise) return gisPromise;
@@ -44,7 +30,6 @@ function loadGis(): Promise<void> {
     script.defer = true;
     script.onload = () => resolve();
     script.onerror = () => {
-      // Allow a later attempt to retry rather than caching the failure forever.
       gisPromise = null;
       reject(new Error("Google sign-in could not be loaded. Check your connection."));
     };
@@ -90,8 +75,6 @@ export const GoogleSignInButton: React.FC<GoogleButtonProps> = ({
           text,
           shape: 'rectangular',
           width: 320,
-          // The page is dark by default; a white-on-white logo would be
-          // invisible rather than merely ugly.
           color: 'scheme_light',
           logo_alignment: 'left',
         });

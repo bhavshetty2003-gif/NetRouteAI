@@ -13,7 +13,6 @@ import {
 
 interface LoginPageProps {
   onAuthenticated: (user: AuthUser) => void;
-  /** Receives the verified identity when Google sign-in needs an account made. */
   onGoToRegister: (pending?: { pending_token: string; email: string; name: string }) => void;
   onGoToForgot: () => void;
   onClose: () => void;
@@ -47,8 +46,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     } catch (failure) {
       if (failure instanceof AuthError) {
         setError(failure.message);
-        // Only "an account already exists for this email" is attributable to a
-        // single field; a generic credential failure is not.
         if (failure.field === 'email') setFieldError({ email: failure.message });
       } else {
         setError('Sign in failed for an unexpected reason.');
@@ -68,9 +65,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           onAuthenticated(result.user);
           return;
         }
-        // A Google identity with no account yet has to supply age and mobile,
-        // which Google does not hold. Hand the verified identity over so the
-        // register form does not ask for the email again.
         onGoToRegister({
           pending_token: result.pending_token,
           email: result.email,

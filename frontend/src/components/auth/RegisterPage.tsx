@@ -16,18 +16,11 @@ interface RegisterPageProps {
   onAuthenticated: (user: AuthUser) => void;
   onGoToLogin: () => void;
   onGoToForgot: () => void;
-  /** Receives the verified identity when Google sign-in needs an account made. */
   onGoToRegister: (pending?: { pending_token: string; email: string; name: string }) => void;
   onClose: () => void;
-  /**
-   * Set when the user arrived here by signing in with Google. Google supplies a
-   * verified email and a name, but not an age or a mobile number, so those two
-   * remain to be filled in before the account can exist.
-   */
   googlePending?: { pending_token: string; email: string; name: string } | null;
 }
 
-/** Mirrors the backend's rule so the form can refuse a bad value immediately. */
 const isEmail = (value: string) => /^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$/.test(value.trim());
 const isMobile = (value: string) => /^[0-9+][0-9 ()-]{6,19}$/.test(value.trim());
 
@@ -125,8 +118,6 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
           onAuthenticated(result.user);
           return;
         }
-        // Pass the verified identity up so this same form can complete the
-        // registration instead of discarding it.
         onGoToRegister({
           pending_token: result.pending_token,
           email: result.email,
@@ -212,8 +203,6 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
           onChange={setEmail}
           placeholder="engineer@netroute.ai"
           autoComplete="email"
-          // A Google identity's address is already verified and is the account
-          // key, so it is shown but not editable.
           readOnly={isGoogleFlow}
           error={errors.email}
           hint={isGoogleFlow ? 'Provided by your Google account.' : 'This is your sign-in handle and cannot be changed later.'}

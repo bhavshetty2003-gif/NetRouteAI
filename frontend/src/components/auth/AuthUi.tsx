@@ -1,12 +1,6 @@
 import React from 'react';
 import { Network } from 'lucide-react';
 
-/* Shared chrome for the sign-in / registration / reset screens.
-
-Every colour class used here already appears elsewhere in the app, so the
-WCAG pairings are covered by `scripts/audit_contrast.py` rather than being a new
-untested set of tokens.
- */
 
 export const AuthShell: React.FC<{
   title: string;
@@ -149,7 +143,6 @@ export const AuthSubmit: React.FC<{
   </button>
 );
 
-/** Horizontal rule with a centred word, used to separate password and Google. */
 export const AuthDivider: React.FC<{ children: string }> = ({ children }) => (
   <div className="flex items-center gap-3 py-1">
     <span className="h-px flex-1 bg-line" />

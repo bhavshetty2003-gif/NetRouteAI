@@ -44,7 +44,6 @@ interface DrawingPaletteProps {
   onToggleGroup: () => void;
   canGroup: boolean;
   isGrouped: boolean;
-  // Current default styles for new shapes
   currentFillColor: string;
   onChangeFillColor: (color: string) => void;
   currentBorderColor: string;
@@ -82,14 +81,12 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
   recentColors,
   onAddRecentColor,
 }) => {
-  // Draggable window state
   const [position, setPosition] = useState<{ x: number; y: number }>({ x: 80, y: 70 });
   const [isDragging, setIsDragging] = useState(false);
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [activeTab, setActiveTab] = useState<'tools' | 'style' | 'text'>('tools');
 
-  // Handle header dragging
   const handleHeaderMouseDown = (e: React.MouseEvent) => {
     e.stopPropagation();
     setIsDragging(true);
@@ -121,7 +118,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
     };
   }, [isDragging, dragOffset]);
 
-  // When a text item is selected, switch to text tab automatically
   useEffect(() => {
     if (selectedAnnotation?.type === 'text') {
       setActiveTab('text');
@@ -130,7 +126,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
 
   if (!isOpen) return null;
 
-  // Active values (either from selected annotation or default palette values)
   const activeFill = selectedAnnotation ? selectedAnnotation.fillColor : currentFillColor;
   const activeBorder = selectedAnnotation ? selectedAnnotation.borderColor : currentBorderColor;
   const activeBorderWidth = selectedAnnotation ? selectedAnnotation.borderWidth : currentBorderWidth;
@@ -158,7 +153,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
       style={{ left: `${position.x}px`, top: `${position.y}px` }}
       className="fixed z-40 w-72 bg-panel/90 backdrop-blur-xl border border-accent/40 rounded-2xl shadow-2xl shadow-lift-strong overflow-hidden font-sans transition-shadow select-none"
     >
-      {/* Draggable Header */}
       <div
         onMouseDown={handleHeaderMouseDown}
         className="px-3.5 py-2.5 bg-gradient-to-r from-sunken via-panel to-accent-soft/80 border-b border-accent/20 flex items-center justify-between cursor-move"
@@ -192,7 +186,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
 
       {!isCollapsed && (
         <div className="p-3 space-y-3 max-h-[80vh] overflow-y-auto">
-          {/* Top Quick Actions Bar (Duplicate, Lock, Group, Delete) */}
           <div className="flex items-center justify-between pb-2 border-b border-line text-xs">
             <div className="flex items-center space-x-1">
               <button
@@ -250,7 +243,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
             </button>
           </div>
 
-          {/* Tab Navigation: Tools | Style | Text */}
           <div className="flex bg-panel/60 rounded-xl p-1 border border-line text-[11px] font-medium">
             <button
               onClick={() => setActiveTab('tools')}
@@ -284,14 +276,12 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
             </button>
           </div>
 
-          {/* TAB 1: DRAWING TOOLS */}
           {activeTab === 'tools' && (
             <div className="space-y-2">
               <div className="text-[10px] font-mono uppercase tracking-wider text-ink-muted font-semibold">
                 Drawing Tools
               </div>
               <div className="grid grid-cols-4 gap-1.5">
-                {/* Rectangle */}
                 <button
                   onClick={() => onSelectTool('rect')}
                   className={`flex flex-col items-center justify-center p-2 rounded-xl border text-xs transition-all cursor-pointer ${
@@ -305,7 +295,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                   <span className="text-[10px]">Rect</span>
                 </button>
 
-                {/* Rounded Rectangle */}
                 <button
                   onClick={() => onSelectTool('rounded-rect')}
                   className={`flex flex-col items-center justify-center p-2 rounded-xl border text-xs transition-all cursor-pointer ${
@@ -319,7 +308,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                   <span className="text-[10px]">Round</span>
                 </button>
 
-                {/* Circle */}
                 <button
                   onClick={() => onSelectTool('circle')}
                   className={`flex flex-col items-center justify-center p-2 rounded-xl border text-xs transition-all cursor-pointer ${
@@ -333,7 +321,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                   <span className="text-[10px]">Circle</span>
                 </button>
 
-                {/* Ellipse */}
                 <button
                   onClick={() => onSelectTool('ellipse')}
                   className={`flex flex-col items-center justify-center p-2 rounded-xl border text-xs transition-all cursor-pointer ${
@@ -347,7 +334,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                   <span className="text-[10px]">Ellipse</span>
                 </button>
 
-                {/* Straight Line */}
                 <button
                   onClick={() => onSelectTool('line')}
                   className={`flex flex-col items-center justify-center p-2 rounded-xl border text-xs transition-all cursor-pointer ${
@@ -361,7 +347,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                   <span className="text-[10px]">Line</span>
                 </button>
 
-                {/* Arrow */}
                 <button
                   onClick={() => onSelectTool('arrow')}
                   className={`flex flex-col items-center justify-center p-2 rounded-xl border text-xs transition-all cursor-pointer ${
@@ -375,7 +360,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                   <span className="text-[10px]">Arrow</span>
                 </button>
 
-                {/* Text Tool */}
                 <button
                   onClick={() => onSelectTool('text')}
                   className={`flex flex-col items-center justify-center p-2 rounded-xl border text-xs transition-all cursor-pointer col-span-2 ${
@@ -393,7 +377,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                 </button>
               </div>
 
-              {/* Status helper text */}
               <div className="p-2 rounded-xl bg-panel/60 border border-line text-[10px] text-ink-muted leading-relaxed font-mono">
                 {activeTool === 'select' && 'Click shape to select, drag to reposition, use corner handles to resize.'}
                 {activeTool === 'text' && 'Click anywhere on canvas to immediately place a blinking text label.'}
@@ -402,10 +385,8 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
             </div>
           )}
 
-          {/* TAB 2: STYLE (COLORS, BORDER, OPACITY) */}
           {activeTab === 'style' && (
             <div className="space-y-3">
-              {/* Fill Color */}
               <div>
                 <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-ink-muted mb-1.5">
                   <span>Fill Color</span>
@@ -434,7 +415,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                   ))}
                 </div>
 
-                {/* Custom Color input */}
                 <div className="flex items-center space-x-2">
                   <input
                     type="color"
@@ -446,7 +426,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                 </div>
               </div>
 
-              {/* Border Color */}
               <div className="pt-2 border-t border-line">
                 <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-ink-muted mb-1.5">
                   <span>Border Color</span>
@@ -486,7 +465,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                 </div>
               </div>
 
-              {/* Border Thickness */}
               <div className="pt-2 border-t border-line">
                 <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-ink-muted mb-1">
                   <span>Border Thickness</span>
@@ -512,7 +490,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                 </div>
               </div>
 
-              {/* Opacity */}
               <div className="pt-2 border-t border-line">
                 <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-ink-muted mb-1">
                   <span>Opacity</span>
@@ -540,7 +517,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                 </div>
               </div>
 
-              {/* Recently Used Colors */}
               {recentColors.length > 0 && (
                 <div className="pt-2 border-t border-line">
                   <div className="text-[10px] font-mono uppercase tracking-wider text-ink-muted mb-1.5">
@@ -562,14 +538,12 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
             </div>
           )}
 
-          {/* TAB 3: TEXT PROPERTIES */}
           {activeTab === 'text' && (
             <div className="space-y-3">
               <div className="text-[10px] font-mono uppercase tracking-wider text-ink-muted">
                 Text Formatting
               </div>
 
-              {/* Font Family */}
               <div>
                 <label className="text-[10px] text-ink-muted block mb-1">Font Family</label>
                 <div className="flex bg-panel rounded-lg p-1 border border-line">
@@ -591,7 +565,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                 </div>
               </div>
 
-              {/* Font Size */}
               <div>
                 <div className="flex justify-between text-[10px] text-ink-muted mb-1">
                   <span>Font Size</span>
@@ -618,7 +591,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                 </div>
               </div>
 
-              {/* Style Toggles: Bold, Italic, Underline */}
               <div>
                 <label className="text-[10px] text-ink-muted block mb-1">Text Style</label>
                 <div className="flex items-center space-x-1.5">
@@ -679,7 +651,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
 
                   <div className="h-4 w-px bg-panel mx-1" />
 
-                  {/* Alignment */}
                   {(['left', 'center', 'right'] as const).map((align) => (
                     <button
                       key={align}
@@ -705,7 +676,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                 </div>
               </div>
 
-              {/* Text Color */}
               <div>
                 <label className="text-[10px] text-ink-muted block mb-1">Text Color</label>
                 <div className="flex items-center space-x-2">
@@ -723,7 +693,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                 </div>
               </div>
 
-              {/* Text Background (Badge / Label style) */}
               <div>
                 <label className="text-[10px] text-ink-muted block mb-1">Background Badge Color</label>
                 <div className="flex items-center space-x-2">
@@ -755,7 +724,6 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                 </div>
               </div>
 
-              {/* Quick Preset Labels from user request */}
               <div>
                 <label className="text-[10px] text-ink-muted block mb-1">Quick Network Labels</label>
                 <div className="flex flex-wrap gap-1">

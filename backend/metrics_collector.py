@@ -1,22 +1,4 @@
-"""Real network metrics measured from the running Docker/FRR OSPF lab.
-
-Every number this module returns comes from a command executed against a live
-container. Nothing is simulated or hardcoded.
-
-Measurement map (tool -> metric):
-    ping            -> RTT min/avg/max, packet loss, jitter
-    traceroute      -> hop count, per-hop RTT
-    ip -s link      -> RX/TX packets, bytes, errors, drops
-    /proc/net/dev   -> interface counters (bandwidth/utilisation deltas)
-    tc -s qdisc     -> queue depth, drops, overlimits, requeues
-    vtysh (FRR)     -> OSPF neighbours, LSDB, routing table, SPF time
-    /proc/stat      -> CPU usage
-    /proc/meminfo   -> memory usage
-    ip link         -> interface up/down state
-    tc qdisc netem  -> inject delay / loss / jitter / corruption / reorder
-
-Probes run in a ThreadPoolExecutor so a full sweep stays well under a second.
-"""
+"""Real network metrics measured from the running Docker/FRR OSPF lab."""
 
 from __future__ import annotations
 
@@ -32,8 +14,6 @@ from docker.errors import DockerException, NotFound
 
 from lab_topology import discover_lab
 
-# Docker bridge interfaces report 10 Gbit; a lab link is a 1 Gbit handoff.
-# Used only to turn byte counters into a utilisation percentage.
 DEFAULT_LINK_SPEED_MBPS = 1000.0
 
 _POOL = ThreadPoolExecutor(max_workers=16, thread_name_prefix="metric")
@@ -49,7 +29,7 @@ _PING_RTT = re.compile(
 
 
 class LabUnavailable(RuntimeError):
-    """Raised when the Docker lab is not running."""
+    """Lab unavailable."""
 
 
 def _client() -> docker.DockerClient:
@@ -69,25 +49,7 @@ def _container(client: docker.DockerClient, name: str):
 def _exec(
     container, cmd: list[str], timeout: int = 15, stdin: str | None = None
 ) -> tuple[int, str]:
-    """Run a command in a container, returning (exit_code, output).
-
-    `container` may be a container object or a container name. Names are
-    resolved through the client so a helper module does not have to repeat the
-    `client.containers.get()` dance at every call site.
-
-    `stdin` is piped in from inside the container rather than through the Docker
-    API's socket stream, which this client build does not accept. That matters
-    for vtysh: its `-c` flag runs each argument as a separate command in exec
-    mode, so `vtysh -c "configure terminal" -c "ip route ..."` fails with
-    "Unknown command" because the second command never runs in config mode.
-
-    `timeout` is enforced, and it has to be: the Docker SDK has no timeout on
-    `exec_run` (its `exec_start` does not accept one either), so a command
-    that never returns would hold the HTTP request open until the daemon's own
-    60-second read timeout fires -- and, worse, a caller that asked for five
-    seconds would sit there for a minute. The limit is applied inside the
-    container with `timeout`, which is what actually stops the process.
-    """
+    """Exec."""
     try:
         if isinstance(container, str):
             container = _client().containers.get(container)
@@ -105,9 +67,6 @@ def _exec(
 
     code, out = res.exit_code, _demux(res.output)
 
-    # `timeout` is not guaranteed to exist in every image. If it is missing the
-    # command never ran, so it is run again without the wrapper rather than
-    # reporting a failure that has nothing to do with the command itself.
     if code == 127 and "not found" in out.lower() and "timeout" in out.lower():
         try:
             res = container.exec_run(plain, demux=True)
@@ -119,7 +78,7 @@ def _exec(
 
 
 def _demux(raw: Any) -> str:
-    """Flatten exec_run output (bytes, str, or (stdout, stderr) tuple)."""
+    """Demux."""
     if raw is None:
         return ""
     if isinstance(raw, bytes):
@@ -132,11 +91,8 @@ def _demux(raw: Any) -> str:
     return str(raw)
 
 
-# --------------------------------------------------------------------------- #
-# Parsers
-# --------------------------------------------------------------------------- #
 def parse_ping(output: str) -> dict[str, Any]:
-    """Parse `ping -c N` output into RTT statistics and packet loss."""
+    """Parse ping."""
     result: dict[str, Any] = {
         "reachable": False,
         "sent": 0,
@@ -149,8 +105,6 @@ def parse_ping(output: str) -> dict[str, Any]:
         "jitter_ms": None,
     }
 
-    # BusyBox ping omits /mdev from its summary, so derive jitter from the
-    # individual reply lines (std-dev of the RTT samples).
     samples = [float(x) for x in re.findall(r"time[=<]\s*([\d.]+)\s*ms", output)]
     result["samples"] = samples
     if len(samples) > 1:
@@ -177,7 +131,6 @@ def parse_ping(output: str) -> dict[str, Any]:
         result["rtt_max_ms"] = float(r.group(3))
         result["rtt_mdev_ms"] = float(r.group(4)) if r.group(4) else None
         if result["jitter_ms"] is None and result["rtt_mdev_ms"] is not None:
-            # mdev is the std-dev of RTTs, i.e. jitter.
             result["jitter_ms"] = result["rtt_mdev_ms"]
         result["reachable"] = result["received"] > 0
     return result
@@ -193,17 +146,7 @@ def _parse_per_hop_rtts(output: str) -> list[float]:
 
 
 def parse_traceroute(output: str) -> dict[str, Any]:
-    """Parse traceroute output into hop count, per-hop RTTs and answering IPs.
-
-    Each hop keeps its `address` because that address is the only thing that
-    identifies which device forwarded the packet -- two devices on the same
-    /29 hold different addresses inside it (r1 is 10.0.0.10, r12 is 10.0.0.11).
-    Dropping it here is what used to leave the analytics page with per-hop
-    timings it could not attribute to any router, and therefore with no way to
-    show the path a packet actually takes.
-
-    `raw_lines` is kept for the traceroute header/diagnostics.
-    """
+    """Parse traceroute."""
     hops: list[dict[str, Any]] = []
     raw_lines: list[str] = []
     for line in output.splitlines():
@@ -237,7 +180,7 @@ def parse_traceroute(output: str) -> dict[str, Any]:
 
 
 def parse_qdisc(output: str) -> dict[str, Any]:
-    """Parse `tc -s qdisc show` into per-interface queue statistics."""
+    """Parse qdisc."""
     result: dict[str, dict[str, Any]] = {}
     current: str | None = None
 
@@ -285,7 +228,6 @@ def parse_qdisc(output: str) -> dict[str, Any]:
             result[current]["backlog_packets"] = int(b.group(2))
             continue
 
-        # netem line reports the effective delay it is applying
         n = re.search(r"delay\s+([\d.]+ms]+)", line)
         if n:
             result[current]["netem_delay"] = n.group(1)
@@ -293,7 +235,7 @@ def parse_qdisc(output: str) -> dict[str, Any]:
 
 
 def _counter_row(block: str, prefix: str) -> tuple[int, int, int, int, int, int]:
-    """Extract the six counter values that follow an `RX:`/`TX:` header line."""
+    """Counter row."""
     lines = block.splitlines()
     for i, line in enumerate(lines):
         if not line.strip().startswith(f"{prefix}:"):
@@ -313,7 +255,7 @@ def _counter_row(block: str, prefix: str) -> tuple[int, int, int, int, int, int]
 
 
 def parse_link_stats(output: str) -> list[dict[str, Any]]:
-    """Parse `ip -s link` into per-interface counters."""
+    """Parse link stats."""
     interfaces: list[dict[str, Any]] = []
     blocks = re.split(r"(?m)^\d+:\s", output)
     for block in blocks:
@@ -338,9 +280,6 @@ def parse_link_stats(output: str) -> list[dict[str, Any]]:
         if re.search(r"state\s+(UP|UNKNOWN)", block):
             entry["state"] = "up"
 
-        # `ip -s link` puts the header and the numbers on separate lines:
-        #     RX:  bytes packets errors dropped  missed   mcast
-        #          24388     209      0       0       0       0
         rx = _counter_row(block, "RX")
         tx = _counter_row(block, "TX")
         entry.update(
@@ -359,23 +298,23 @@ def parse_link_stats(output: str) -> list[dict[str, Any]]:
     return interfaces
 
 
-# --------------------------------------------------------------------------- #
-# Probes
-# --------------------------------------------------------------------------- #
 def probe_ping(
-    client, container_name: str, target_ip: str, count: int = 5, interval: float = 0.2
+    client,
+    container_name: str,
+    target_ip: str,
+    count: int = 5,
+    interval: float = 0.2,
+    wait_seconds: float = 2,
 ) -> dict[str, Any]:
-    """Measure RTT / loss / jitter from a container to an IP."""
+    """Probe ping."""
     container = _container(client, container_name)
-    cmd = ["ping", "-c", str(count), "-i", str(interval), "-W", "2", target_ip]
+    cmd = ["ping", "-c", str(count), "-i", str(interval), "-W", str(wait_seconds), target_ip]
     code, out = _exec(container, cmd, timeout=count * interval + 10)
     parsed = parse_ping(out)
     parsed["command"] = " ".join(cmd)
     parsed["source"] = container_name
     parsed["target"] = target_ip
     parsed["exit_code"] = code
-    # The unedited output, so a caller that wants to show the terminal what
-    # actually came back does not have to reconstruct it from the parsed fields.
     parsed["raw_output"] = out
     return parsed
 
@@ -383,31 +322,7 @@ def probe_ping(
 def probe_traceroute(
     client, container_name: str, target_ip: str, max_hops: int = 12, attempts: int = 3
 ) -> dict[str, Any]:
-    """Measure hop count and per-hop RTT to a target IP.
-
-    A router does not always answer the TTL-expired probe: FRR rate-limits ICMP
-    replies, so a single run can come back with `*` in the middle of an otherwise
-    complete trace. That is a measurement artefact, not a routing fact, and left
-    unhandled it produced a path with a router missing from it -- the analytics
-    page then reported that forwarding did not match OSPF when it had in fact
-    matched. Each retry sends the probe again, and the most complete run wins,
-    with earlier answers kept for any hop that a later run leaves blank.
-
-    The retry waits a moment first. FRR's ICMP rate limiter is the reason the
-    retry exists, and a retry that starts before the limiter has reset just
-    gets the same silence.
-
-    There is deliberately no `-i` (interval) flag here. The lab images ship
-    BusyBox traceroute, where `-i` means *source interface*, not interval: the
-    command was rejected with "can't bind to interface 1: No such device" on
-    every retry. The gap between retries is made with a sleep instead.
-
-    The first attempt asks for three probes per hop because a hop that answers
-    usually answers all three, and the extra probes are what turn "no reply"
-    into a real measurement. A retry asks for one, because a retry is looking
-    for the hop that was missed, and a hop that answers at all answers the
-    first probe -- while three probes on eleven silent hops cost 33 seconds.
-    """
+    """Probe traceroute."""
     container = _container(client, container_name)
     best: dict[str, Any] | None = None
     commands: list[str] = []
@@ -419,9 +334,6 @@ def probe_traceroute(
         cmd = ["traceroute", "-n", "-m", str(max_hops), "-w", "1", "-q", str(probes)]
         cmd += [target_ip]
         commands.append(" ".join(cmd))
-        # The wait budget has to cover the whole hop budget: every hop that
-        # answers does so at once, but a hop that does not answers costs the
-        # full `-w` per probe, and there are `max_hops` of them.
         code, out = _exec(container, cmd, timeout=max_hops * probes + 10)
         parsed = parse_traceroute(out)
         parsed["exit_code"] = code
@@ -441,13 +353,7 @@ def probe_traceroute(
 def _merge_traceroute(
     previous: dict[str, Any] | None, current: dict[str, Any]
 ) -> dict[str, Any]:
-    """Keep the most complete traceroute seen, filling gaps from earlier runs.
-
-    A hop that answered in any run counts as answered: the router is on the
-    path, it just did not reply that time. `complete` then means every hop up to
-    the destination replied, which is what the caller needs before treating the
-    hop list as the real path.
-    """
+    """Merge traceroute."""
     if previous is None:
         merged = dict(current)
     else:
@@ -468,16 +374,13 @@ def _merge_traceroute(
     hops = merged.get("hops", [])
     answered = [h for h in hops if h.get("address")]
     merged["answered_hops"] = len(answered)
-    # Complete means the trace ran to the target with no gap: every hop before
-    # the last answered one answered too. A trace that stops short is not a
-    # complete picture of the path even if the hops it did get are all there.
     merged["complete"] = bool(answered) and len(answered) == len(hops)
     merged["hop_count"] = len(answered)
     return merged
 
 
 def probe_interfaces(client, container_name: str) -> dict[str, Any]:
-    """Collect interface state and counters for a container."""
+    """Probe interfaces."""
     container = _container(client, container_name)
     _, links_out = _exec(container, ["ip", "-s", "link"])
     _, qdisc_out = _exec(container, ["tc", "-s", "qdisc", "show"])
@@ -489,19 +392,7 @@ def probe_interfaces(client, container_name: str) -> dict[str, Any]:
 
 
 def probe_resources(client, container_name: str) -> dict[str, Any]:
-    """Collect CPU and memory usage *for this container*.
-
-    This used to read `/proc/stat`, `/proc/meminfo` and `/proc/loadavg` inside
-    the container, and every one of those is the **host's**: Docker does not
-    namespace the memory total or the load average, so ten routers each
-    reported the machine's entire RAM as their own, and the same CPU figure
-    appeared on every device. The numbers looked plausible and were about
-    nothing.
-
-    The daemon's own accounting is per-container, so that is what is read
-    here; the container's own cgroup files are the fallback when the daemon
-    will not serve a stats sample.
-    """
+    """Probe resources."""
     container = _container(client, container_name)
 
     stats = None
@@ -512,8 +403,6 @@ def probe_resources(client, container_name: str) -> dict[str, Any]:
     if isinstance(stats, dict) and stats.get("cpu_stats"):
         return _parse_docker_stats(stats, container_name)
 
-    # Fallback: the cgroup counters, which are namespaced even when the
-    # daemon's own accounting is unavailable.
     cpu = _cgroup_cpu(container)
     memory = _cgroup_memory(container)
     return {
@@ -525,7 +414,7 @@ def probe_resources(client, container_name: str) -> dict[str, Any]:
 
 
 def _parse_docker_stats(stats: dict[str, Any], container_name: str) -> dict[str, Any]:
-    """Turn one `docker stats` sample into the same shape the UI reads."""
+    """Parse docker stats."""
     cpu_stats = stats.get("cpu_stats") or {}
     precpu_stats = stats.get("precpu_stats") or {}
 
@@ -545,9 +434,6 @@ def _parse_docker_stats(stats: dict[str, Any], container_name: str) -> dict[str,
     memory_stats = stats.get("memory_stats") or {}
     usage = int(memory_stats.get("usage") or 0)
     limit = int(memory_stats.get("limit") or 0)
-    # The reported usage includes the page cache, which is what the daemon
-    # reports and what `docker stats` shows. `usage - cache` is the
-    # container's own memory; the cache is shown alongside it.
     cache = int(memory_stats.get("stats", {}).get("inactive_file") or 0) if isinstance(
         memory_stats.get("stats"), dict
     ) else 0
@@ -571,7 +457,7 @@ def _parse_docker_stats(stats: dict[str, Any], container_name: str) -> dict[str,
 
 
 def _cgroup_cpu(container) -> dict[str, Any]:
-    """CPU time for this container from its cgroup, in milliseconds."""
+    """Cgroup cpu."""
     for path, scale, keys in (
         ("/sys/fs/cgroup/cpu.stat", 1000.0, ("usage_usec",)),
         ("/sys/fs/cgroup/cpu/cpuacct.usage", 1e-6, ()),
@@ -588,13 +474,12 @@ def _cgroup_cpu(container) -> dict[str, Any]:
                 if key.strip() in keys and value.strip().isdigit():
                     return {"usage_ms": int(int(value.strip()) * scale)}
         elif out.strip().isdigit():
-            # cpuacct.usage is in nanoseconds.
             return {"usage_ms": int(int(out.strip()) / 1e6)}
     return {"usage_ms": 0}
 
 
 def _cgroup_memory(container) -> dict[str, Any]:
-    """Memory for this container from its cgroup."""
+    """Cgroup memory."""
     usage = 0
     limit = 0
     for current_path, max_path in (
@@ -614,7 +499,6 @@ def _cgroup_memory(container) -> dict[str, Any]:
             continue
         usage = int(cur)
         mx = mx.strip()
-        # cgroup v2 writes "max" for an unlimited group.
         limit = 0 if not mx.isdigit() else int(mx)
         break
     if not usage:
@@ -628,7 +512,7 @@ def _cgroup_memory(container) -> dict[str, Any]:
 
 
 def probe_ospf(client, container_name: str) -> dict[str, Any]:
-    """Collect OSPF adjacency and SPF state from FRR."""
+    """Probe ospf."""
     container = _container(client, container_name)
     _, neigh = _exec(container, ["vtysh", "-c", "show ip ospf neighbor"])
     _, route = _exec(container, ["vtysh", "-c", "show ip route"])
@@ -645,7 +529,6 @@ def parse_ospf_neighbors(output: str) -> list[dict[str, Any]]:
     neighbors: list[dict[str, Any]] = []
     for line in output.splitlines():
         parts = line.split()
-        # Neighbor ID Pri State UpTime DeadTime Address Interface ...
         if len(parts) < 7 or not re.match(r"^\d+\.\d+\.\d+\.\d+$", parts[0]):
             continue
         state = parts[2]
@@ -705,27 +588,19 @@ def parse_ospf_process(output: str) -> dict[str, Any]:
     return info
 
 
-# --------------------------------------------------------------------------- #
-# Traffic-based bandwidth measurement
-# --------------------------------------------------------------------------- #
 def measure_bandwidth(
-    client, container_name: str, peer_ips: list[str], duration: float = 2.0
+    client,
+    container_name: str,
+    peer_ips: list[str],
+    duration: float = 2.0,
+    samples: int | None = None,
 ) -> dict[str, Any]:
-    """Measure real throughput by generating traffic and reading byte counters.
-
-    `ping` is the stimulus because `iperf3` is absent from every lab image
-    (alpine and frr alike). The payload size and interval are pushed hard --
-    `ping -s 4000 -i 0.01` -- because the default `-i 0.05` on an 84-byte echo
-    request only offers about 0.03 Mbps of load, which measures the packet rate
-    rather than the link. With a 4 KB payload at 100 Hz the same probe moves
-    roughly 4 Mbps of real bytes. Sampling /proc/net/dev before and after gives
-    the achieved bit rate either way; a smaller interval or payload falls back
-    when the container refuses it.
-
-    The counters being sampled are this container's own, so the peer does not
-    need to be adjacent: they move for a destination several hops away too.
-    """
+    """Measure bandwidth."""
     container = _container(client, container_name)
+
+    total_seconds = max(0.5, float(duration))
+    rounds = samples if samples is not None else max(1, min(3, int(total_seconds / 0.6)))
+    round_seconds = total_seconds / rounds
 
     def counters() -> dict[str, tuple[int, int]]:
         _, out = _exec(container, ["cat", "/proc/net/dev"])
@@ -739,7 +614,7 @@ def measure_bandwidth(
 
     def stimulus(ips: list[str], interval: str, size: str) -> list[Any]:
         procs: list[Any] = []
-        count = max(1, int(duration / float(interval)))
+        count = max(1, int(round_seconds / float(interval)))
         for ip in ips:
             try:
                 procs.append(
@@ -752,94 +627,103 @@ def measure_bandwidth(
                 continue
         return procs
 
-    before = counters()
-    processes = stimulus(peer_ips, "0.01", "4000")
-
-    time.sleep(duration)
-    # No movement means the fast form was refused or nothing answered. Re-try
-    # once with the plain ping before reporting a zero, so a zero means
-    # "nothing was forwarded", not "the flag I tried was too fast".
-    after = counters()
-    moved = any(
-        iface != "lo"
-        and (
-            max(0, after[iface][0] - before[iface][0])
-            + max(0, after[iface][1] - before[iface][1])
-        )
-        > 0
-        for iface in set(before) & set(after)
-    )
-    if not moved and processes:
-        for proc in processes:
+    def stop(procs: list[Any]) -> None:
+        for proc in procs:
             try:
                 proc.kill()
             except Exception:  # noqa: BLE001
                 pass
-        processes = stimulus(peer_ips, "0.05", "84")
 
-    after = counters()
-    for proc in processes:
-        try:
-            proc.kill()
-        except Exception:  # noqa: BLE001
-            pass
+    def run_round(interval: str, size: str) -> dict[str, dict[str, int]]:
+        before = counters()
+        procs = stimulus(peer_ips, interval, size)
+        time.sleep(round_seconds)
+        after = counters()
+        stop(procs)
 
-    # Per-interface deltas, not a sum across every interface. The probe is a
-    # single flow, so it crosses exactly one egress interface and returns on one
-    # ingress interface; anything else moving is unrelated traffic -- a
-    # background ping loop, a neighbour's probes -- and folding it in reported a
-    # figure that no single link carried. The headline is taken from the busiest
-    # interface, which is the link actually carrying this traffic.
+        deltas: dict[str, dict[str, int]] = {}
+        for iface in set(before) & set(after):
+            if iface == "lo":
+                continue
+            rx = max(0, after[iface][0] - before[iface][0])
+            tx = max(0, after[iface][1] - before[iface][1])
+            if rx or tx:
+                deltas[iface] = {"rx_bytes": rx, "tx_bytes": tx}
+        return deltas
+
+    per_round: list[dict[str, dict[str, int]]] = []
+    for _ in range(rounds):
+        deltas = run_round("0.01", "4000")
+        if not deltas:
+            deltas = run_round("0.05", "84")
+        per_round.append(deltas)
+
+    totals: dict[str, int] = {}
+    for deltas in per_round:
+        for iface, counters_ in deltas.items():
+            totals[iface] = totals.get(iface, 0) + counters_["rx_bytes"] + counters_["tx_bytes"]
+    busiest = max(totals, key=lambda iface: totals[iface], default=None)
+
+    rates: list[float] = []
+    rx_total = 0
+    tx_total = 0
+    for deltas in per_round:
+        counters_ = deltas.get(busiest, {"rx_bytes": 0, "tx_bytes": 0}) if busiest else {
+            "rx_bytes": 0,
+            "tx_bytes": 0,
+        }
+        rx_total += counters_["rx_bytes"]
+        tx_total += counters_["tx_bytes"]
+        rates.append((counters_["rx_bytes"] + counters_["tx_bytes"]) * 8 / round_seconds / 1_000_000)
+
+    ordered = sorted(rates)
+    middle = len(ordered) // 2
+    median = (
+        ordered[middle]
+        if len(ordered) % 2
+        else (ordered[middle - 1] + ordered[middle]) / 2
+    )
+    spread_percent = (
+        round((ordered[-1] - ordered[0]) / median * 100, 1)
+        if median > 0
+        else 0.0
+    )
+
     per_interface: dict[str, dict[str, int]] = {}
-    for iface in set(before) & set(after):
-        if iface == "lo":
-            continue
-        rx = max(0, after[iface][0] - before[iface][0])
-        tx = max(0, after[iface][1] - before[iface][1])
-        if rx or tx:
-            per_interface[iface] = {"rx_bytes": rx, "tx_bytes": tx}
-
-    busiest = max(per_interface, key=lambda i: sum(per_interface[i].values()), default=None)
-    rx_delta = per_interface[busiest]["rx_bytes"] if busiest else 0
-    tx_delta = per_interface[busiest]["tx_bytes"] if busiest else 0
+    for deltas in per_round:
+        for iface, counters_ in deltas.items():
+            merged = per_interface.setdefault(iface, {"rx_bytes": 0, "tx_bytes": 0})
+            merged["rx_bytes"] += counters_["rx_bytes"]
+            merged["tx_bytes"] += counters_["tx_bytes"]
 
     return {
         "container": container_name,
         "measured_interface": busiest,
         "per_interface": per_interface,
-        "sample_seconds": duration,
-        "rx_bytes": rx_delta,
-        "tx_bytes": tx_delta,
-        "throughput_mbps": round((rx_delta + tx_delta) * 8 / duration / 1_000_000, 3),
+        "sample_seconds": round(round_seconds, 3),
+        "total_seconds": round(round_seconds * rounds, 3),
+        "samples": rounds,
+        "rx_bytes": rx_total,
+        "tx_bytes": tx_total,
+        "throughput_mbps": round(median, 3),
+        "throughput_min_mbps": round(ordered[0], 3),
+        "throughput_max_mbps": round(ordered[-1], 3),
+        "throughput_samples_mbps": [round(rate, 3) for rate in rates],
+        "spread_percent": spread_percent,
         "utilization_percent": round(
-            min(100.0, (rx_delta + tx_delta) * 8 / duration / (DEFAULT_LINK_SPEED_MBPS * 1_000_000) * 100),
+            min(100.0, median / DEFAULT_LINK_SPEED_MBPS * 100),
             3,
         ),
     }
 
 
-# --------------------------------------------------------------------------- #
-# Impairment injection (tc netem / tbf)
-# --------------------------------------------------------------------------- #
 _IMPAIRMENTS = ("delay", "loss", "jitter", "corrupt", "duplicate", "reorder")
 
 
 def apply_impairment(
     client, container_name: str, interface: str, **params: float
 ) -> dict[str, Any]:
-    """Apply tc netem/tbf impairment to a container interface.
-
-    Supported: delay (ms), loss (%), jitter (ms), corrupt (%),
-    duplicate (%), reorder (%), bandwidth (mbps).
-
-    When both a rate limit and a netem effect are requested they are chained
-    rather than both being installed as `root`. An interface can only have one
-    root qdisc, so a second `tc qdisc add ... root` is rejected with "File
-    exists" and the rate limit was silently never applied -- the link looked
-    loaded in the request but carried no real queue pressure. Here `tbf`
-    becomes the root and netem is attached beneath it as a child class, which
-    is the arrangement that actually produces queue backlog and drops.
-    """
+    """Apply impairment."""
     container = _container(client, container_name)
     commands: list[list[str]] = []
     errors: list[str] = []
@@ -861,7 +745,6 @@ def apply_impairment(
     rate = params.get("bandwidth")
 
     if rate:
-        # Start from a known state so `replace` cannot collide with a leftover.
         _exec(container, ["tc", "qdisc", "del", "dev", interface, "root"], timeout=10)
         commands.append(
             ["tc", "qdisc", "replace", "dev", interface, "root", "handle", "1:",
@@ -892,13 +775,7 @@ def apply_impairment(
 
 
 def clear_impairment(client, container_name: str, interface: str) -> dict[str, Any]:
-    """Remove any qdisc impairment from an interface.
-
-    An interface with no root qdisc is already clear. `tc` reports that as a
-    non-zero exit with "Cannot delete qdisc with handle of zero", which is a
-    state description rather than a failure -- reporting it as an error would
-    make a "Clear" click on an untouched link look broken.
-    """
+    """Clear impairment."""
     container = _container(client, container_name)
     cmd = ["tc", "qdisc", "del", "dev", interface, "root"]
     code, out = _exec(container, cmd, timeout=10)
@@ -913,7 +790,7 @@ def clear_impairment(client, container_name: str, interface: str) -> dict[str, A
 
 
 def set_link_state(client, container_name: str, interface: str, up: bool) -> dict[str, Any]:
-    """Bring a container interface up or down (link failure injection)."""
+    """Set link state."""
     container = _container(client, container_name)
     cmd = ["ip", "link", "set", interface, "up" if up else "down"]
     code, out = _exec(container, cmd, timeout=10)
@@ -926,11 +803,8 @@ def set_link_state(client, container_name: str, interface: str, up: bool) -> dic
     }
 
 
-# --------------------------------------------------------------------------- #
-# Orchestration
-# --------------------------------------------------------------------------- #
 def collect_all(client=None, include_ospf: bool = True) -> dict[str, Any]:
-    """Sweep the whole lab and return every measured metric."""
+    """Collect all."""
     client = client or _client()
     lab = discover_lab()
     if not lab["online"]:
@@ -974,14 +848,7 @@ def collect_all(client=None, include_ospf: bool = True) -> dict[str, Any]:
 def measure_path(
     source: str, destination: str, count: int = 5, include_traceroute: bool = True
 ) -> dict[str, Any]:
-    """Measure a real source->destination path with ping (+ traceroute).
-
-    A multi-homed device holds several addresses and any one of them may be
-    unroutable from the source (R9's r8_r9 address vs its r9_r10 address, for
-    example), so each of the destination's addresses is tried in turn and the
-    first one that answers is used. Falling back to a single arbitrary address
-    made reachable devices report 100% packet loss.
-    """
+    """Measure path."""
     client = _client()
     lab = discover_lab()
     if not lab["online"]:
@@ -1041,7 +908,7 @@ def measure_path(
 
 
 def _target_addresses(lab: dict[str, Any], device_id: str) -> list[str]:
-    """All addresses of a lab device, primary first, then the rest sorted."""
+    """Target addresses."""
     device = next((d for d in lab["devices"] if d["id"] == device_id), None)
     if not device:
         return []

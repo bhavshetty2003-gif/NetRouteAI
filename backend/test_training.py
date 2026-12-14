@@ -1,22 +1,5 @@
 #!/usr/bin/env python3
-"""
-Test the parts of the backend that decide what the product claims.
-
-The rule this project runs on is that every number a user sees traces back to
-something real. Three things enforce it, and this script checks all three:
-
-  1. the training set is split into measured rows and the synthetic bootstrap,
-     and the model is fitted on the measured ones whenever they exist;
-  2. a link that has never been measured produces *no* metric, rather than a
-     plausible default;
-  3. a row that could not produce a throughput number is not written at all.
-
-It runs against a temporary database, so it never touches the rows the running
-lab has collected.
-
-Usage:
-    python test_training.py
-"""
+"""Test the parts of the backend that decide what the product claims."""
 
 import os
 import sys
@@ -40,7 +23,7 @@ def check(condition: bool, message: str) -> None:
 
 
 def use_temporary_database() -> str:
-    """Point the database at a scratch file so the real rows are untouched."""
+    """Use temporary database."""
     handle, path = tempfile.mkstemp(prefix="netrouteai-test-", suffix=".db")
     os.close(handle)
     database.DB_PATH = path
@@ -54,7 +37,6 @@ def test_origin_split() -> None:
 
     database.init_db()
 
-    # The bootstrap set exists so a fresh install has something to fit on.
     seeded, seeded_labels = database.get_training_data(origin="synthetic")
     check(len(seeded) > 0, f"the synthetic bootstrap set was seeded ({len(seeded)} rows)")
     check(len(seeded_labels) == len(seeded), "every seeded row has a label")
@@ -87,7 +69,6 @@ def test_model_prefers_measured_rows() -> None:
     print("The model is fitted on the measured rows when there are any")
     print("=" * 68)
 
-    # Only one measured row is not enough to fit on, so add enough of them.
     for index in range(20):
         database.insert_network_metrics(
             latency=1.0 + index,
@@ -104,7 +85,6 @@ def test_model_prefers_measured_rows() -> None:
     check(rf is not None, "the model was fitted")
     check("measured" in basis, f"the basis names the measured rows ({basis})")
 
-    # With the cache warm, the same basis comes back.
     _rf_again, basis_again = _fit_random_forest()
     check(basis_again == basis, "the fitted model is reused with the same basis")
 
@@ -120,7 +100,6 @@ def test_unknown_metrics_are_absent() -> None:
             {"id": "R2", "type": "router"},
         ],
         "links": [
-            # A canvas link carries a cost and nothing else.
             {"source": "R1", "target": "R2", "cost": 10},
         ],
     }
@@ -140,8 +119,6 @@ def test_unknown_metrics_are_absent() -> None:
     check(metrics["hop_count"] == 1, "the hop count is real")
     check(metrics["total_cost"] == 10, "the total cost is real")
 
-    # A path with one measured hop and one unmeasured hop has no end-to-end
-    # figure at all, rather than an average of the hop that answered.
     two_hop = {
         "devices": [
             {"id": "R1", "type": "router"},

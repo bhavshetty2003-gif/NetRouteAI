@@ -1,24 +1,4 @@
-"""Steer the running lab's data plane onto a chosen path.
-
-The routing-method selector has to do something real, not just relabel a
-column. FRR will forward whatever its OSPF table says, so to make the lab
-actually carry the AI (or Dijkstra) path a static route has to be installed on
-the source router pinning the destination to that path's next hop.
-
-Two things make this safe enough to expose on a page:
-
-* The next hop must be in a subnet the source router is itself attached to. A
-  next hop that is only reachable *through* OSPF would make zebra resolve the
-  static route recursively back onto the OSPF path, silently achieving nothing.
-  `steer_plan` rejects that case instead of pretending it worked.
-* Every install is reversible with the exact same triple, and `static_routes`
-  lets the caller see what is currently pinned so it can be reverted.
-
-Nothing is written to disk. The lab's `frr.conf` is root-owned and bind
-mounted, and `write memory` fails with "Resource busy"; more to the point a
-live-only change disappears on restart, which is the right default for a
-measurement control.
-"""
+"""Steer the running lab's data plane onto a chosen path."""
 
 from __future__ import annotations
 
@@ -42,8 +22,7 @@ def _ip_to_int(ip: str) -> int:
 
 
 def in_subnet(ip: str, cidr: str) -> bool:
-    """True when `ip` falls inside `cidr`. Local copy of the collector's check
-    so this module does not depend on a private helper."""
+    """In subnet."""
     if "/" not in cidr:
         return False
     network, bits_text = cidr.split("/", 1)
@@ -58,10 +37,7 @@ def in_subnet(ip: str, cidr: str) -> bool:
 def hop_plan(
     lab: dict[str, Any], a: str, b: str, dest_ip: str
 ) -> dict[str, Any] | None:
-    """The static route that makes router `a` hand `dest_ip` to router `b`.
-
-    Returns None when the pair cannot be steered, with the reason in `error`.
-    """
+    """Hop plan."""
     a_dev = next((d for d in lab["devices"] if d["id"] == a), None)
     b_dev = next((d for d in lab["devices"] if d["id"] == b), None)
     if not a_dev or not b_dev:
@@ -120,16 +96,7 @@ def steer_plan(
     source: str,
     destination: str,
 ) -> dict[str, Any]:
-    """Work out the static routes that would put `method`'s path in effect.
-
-    Every transit hop needs its own route, not just the source. Pinning only
-    the source router was tried and is not sufficient: sending R1's traffic to
-    R2 produced R1 -> R2 -> R3 -> R12 -> R11, because R2's own OSPF still chose
-    its own way onward and only the first hop was pinned.
-
-    Returns a plan rather than acting, so the UI can show what would change and
-    refuse, with a reason, when it cannot be done.
-    """
+    """Steer plan."""
     base: dict[str, Any] = {"method": method, "applicable": False, "hops": []}
 
     if method == "ospf":
@@ -189,8 +156,6 @@ def steer_plan(
     return base
 
 
-# FRR prints one entry per line, for example:
-#   S>* 10.0.0.58/32 [1/0] via 10.0.0.3, eth1, weight 1, 00:00:23
 _STATIC_ENTRY = re.compile(
     r"^S[>*]*\s+(?P<prefix>[0-9a-fA-F:.]+/\d+)\s+\[[^\]]*\]\s+"
     r"via\s+(?P<next_hop>[0-9a-fA-F:.]+)(?:,\s*(?P<interface>[A-Za-z0-9_.-]+))?"
@@ -198,12 +163,7 @@ _STATIC_ENTRY = re.compile(
 
 
 def static_routes(container: str) -> list[dict[str, Any]]:
-    """Currently installed static routes, so a UI can offer an exact revert.
-
-    The interface is kept because `no ip route` needs prefix, next hop and
-    interface to match the entry exactly, otherwise FRR answers "Command
-    incomplete" and the route survives.
-    """
+    """Static routes."""
     code, out = _exec(container, ["vtysh", "-c", "show ip route static"], timeout=20)
     if code != 0:
         raise LabUnavailable(out.strip() or f"vtysh failed in {container}")
@@ -223,12 +183,7 @@ def static_routes(container: str) -> list[dict[str, Any]]:
 
 
 def apply_steer(plan: dict[str, Any]) -> dict[str, Any]:
-    """Install every static route in `plan`.
-
-    All routes go in one vtysh session so a partially applied path is not left
-    behind: if any hop is rejected, the ones already accepted are removed again
-    before the error is raised.
-    """
+    """Apply steer."""
     if not plan.get("applicable"):
         raise LabUnavailable(plan.get("reason") or "Nothing to install.")
 
@@ -236,8 +191,6 @@ def apply_steer(plan: dict[str, Any]) -> dict[str, Any]:
     if not hops:
         raise LabUnavailable("Steering plan contains no hops.")
 
-    # One vtysh session per router. Sending every hop's command to a single
-    # container silently installs the later hops on the wrong router.
     by_container: dict[str, list[dict[str, Any]]] = {}
     for hop in hops:
         by_container.setdefault(hop["container"], []).append(hop)
@@ -269,7 +222,7 @@ def apply_steer(plan: dict[str, Any]) -> dict[str, Any]:
 
 
 def _rollback(hops: list[dict[str, Any]]) -> None:
-    """Undo a partially applied plan so the lab is never left half-steered."""
+    """Rollback."""
     for hop in reversed(hops):
         prefix, next_hop, iface = hop["prefix"], hop["next_hop"], hop["interface"]
         _exec(
@@ -281,11 +234,7 @@ def _rollback(hops: list[dict[str, Any]]) -> None:
 
 
 def revert_steer(container: str, prefix: str, next_hop: str, interface: str) -> dict[str, Any]:
-    """Remove a static route installed by `apply_steer`.
-
-    FRR requires the next hop and interface to match the entry exactly; omitting
-    them returns "Command incomplete", so they are always passed.
-    """
+    """Revert steer."""
     command = f"no ip route {prefix} {next_hop} {interface}"
     code, out = _exec(
         container, ["vtysh"], timeout=20,

@@ -1,35 +1,4 @@
-"""Read and change OSPF areas on the live lab's interfaces.
-
-Why this exists
----------------
-The lab already runs genuine multi-area OSPF: area 0 as backbone, areas 1/2/3
-around it, and ABRs (R2, R4, R8) holding interfaces in more than one area. That
-state was previously only discoverable by reading `frr.conf` by hand, so the
-analytics page could not show which router was an ABR or move an interface
-between areas.
-
-Everything here is measured or applied through `vtysh` in the running
-containers. Nothing is inferred from the drawn topology, because the routers are
-the authority on their own area assignment.
-
-The backbone rule
------------------
-Area 0 is not a normal area. Per RFC 2328 section 9.1, non-backbone areas must
-see every router through area 0, so an interface on the backbone cannot simply
-be renumbered into area 2 without stranding the router. `BACKBONE_AREA` is
-therefore rejected on every interface that is not already area 0, and moving an
-*area 0* interface to a non-zero area is refused outright rather than allowed to
-quietly black-hole the backbone. These are hard errors with an explanation, not
-warnings the caller can dismiss.
-
-Blast radius before applying
-----------------------------
-Moving an interface out of area 0 tears down the summary LSAs that carry
-inter-area routes, so previously-reachable pairs can stop being reachable.
-`preview_move` reports which of the currently-reachable pairs would be affected,
-and the endpoint refuses to apply without that preview having been requested, so
-the UI cannot silently black-hole the lab.
-"""
+"""Read and change OSPF areas on the live lab's interfaces."""
 
 from __future__ import annotations
 
@@ -38,36 +7,25 @@ from typing import Any
 
 from metrics_collector import LabUnavailable, _container, _exec
 
-#: RFC 2328 reserves area 0 for the backbone. Not user-assignable.
 BACKBONE_AREA = 0
 
-#: OSPF area ids are 32-bit dotted quads, written `0.0.0.0` in FRR output even
-#: for area 0. Accept both the quad and the bare-integer shorthand.
 _AREA_FULL = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 _AREA_INT = re.compile(r"^\d+$")
 
-# `Internet Address 10.0.0.10/29, Broadcast 10.0.0.15, Area 0.0.0.0`
 _ADDR_AREA = re.compile(
     r"Internet Address\s+(?P<addr>[0-9.]+/\d+),\s*"
     r"Broadcast\s+(?P<bcast>[0-9.]+),\s*"
     r"Area\s+(?P<area>[0-9.]+)"
 )
-# `eth0 is up` / `eth0 is administratively down`
 _IFACE_HEAD = re.compile(r"^(?P<iface>[A-Za-z][\w./-]*)\s+is\s+(?P<state>.+)$")
 
 
 class AreaError(LabUnavailable):
-    """A refused area change. Carries a reason the UI can show verbatim."""
+    """Area error."""
 
 
 def normalise_area(area: str | int) -> int:
-    """Return the integer form of an OSPF area id.
-
-    FRR prints `0.0.0.0` for the backbone, but `ip ospf area 0` is what the
-    command line wants, and 1.1.1.1/0.0.0.2 are both valid ways to write the same
-    area. Both are reduced to a plain integer so a router whose interfaces
-    disagree only on formatting is not reported as multi-area.
-    """
+    """Normalise area."""
     text = str(area).strip()
     if _AREA_INT.match(text):
         return int(text)
@@ -80,17 +38,12 @@ def normalise_area(area: str | int) -> int:
 
 
 def format_area(area: int) -> str:
-    """The `x.x.x.x` form FRR prints, which is what the UI shows."""
+    """Format area."""
     return f"{(area >> 24) & 0xFF}.{(area >> 16) & 0xFF}.{(area >> 8) & 0xFF}.{area & 0xFF}"
 
 
 def _parse_interfaces(out: str) -> list[dict[str, Any]]:
-    """Split `show ip ospf interface` output into per-interface records.
-
-    Only interfaces OSPF actually runs on appear in this output. That matters:
-    an interface configured into area 1 but not yet operational is absent, so it
-    is correctly reported as "not in OSPF" rather than as being in area 0.
-    """
+    """Parse interfaces."""
     interfaces: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
 
@@ -122,8 +75,6 @@ def _parse_interfaces(out: str) -> list[dict[str, Any]]:
             continue
 
         if stripped.startswith("Internet Address"):
-            # The Area field is on this same line, so the record is only
-            # meaningful once both have been seen.
             match = _ADDR_AREA.search(stripped)
             if match:
                 current["address"] = match.group("addr")
@@ -131,13 +82,9 @@ def _parse_interfaces(out: str) -> list[dict[str, Any]]:
                 current["area"] = area
                 current["area_dotted"] = format_area(area)
         elif stripped.startswith("Router ID"):
-            # FRR packs these onto one line: "Router ID 1.1.1.1, Network Type
-            # POINTOPOINT, Cost: 10". Splitting the fields independently of how
-            # they are ordered keeps the parse working if that layout changes.
             match = re.search(r"Router ID\s+([0-9.]+)", stripped)
             if match:
                 current["router_id"] = match.group(1)
-            # `\S+` would swallow the comma that terminates the field.
             match = re.search(r"Network Type\s+([A-Za-z0-9-]+)", stripped)
             if match:
                 current["network_type"] = match.group(1)
@@ -151,7 +98,7 @@ def _parse_interfaces(out: str) -> list[dict[str, Any]]:
 
 
 def read_router_areas(client, container_name: str) -> dict[str, Any]:
-    """One router's area state, read from the live OSPF process."""
+    """Read router areas."""
     container = _container(client, container_name)
     code, out = _exec(container, ["vtysh", "-c", "show ip ospf interface"], timeout=20)
     if code != 0:
@@ -162,8 +109,6 @@ def read_router_areas(client, container_name: str) -> dict[str, Any]:
     interfaces = _parse_interfaces(out)
     areas = sorted({i["area"] for i in interfaces if i["area"] is not None})
 
-    # An ABR is defined by holding interfaces in more than one area, so this is
-    # read off the real assignment rather than asserted by configuration.
     role = "ABR" if len(areas) > 1 else "internal"
     return {
         "router_id": _router_id(out),
@@ -182,12 +127,7 @@ def _router_id(out: str) -> str | None:
 
 
 def area_inventory(client, lab: dict[str, Any]) -> dict[str, Any]:
-    """Area state for every router in the lab, plus a summary of who is an ABR.
-
-    Routers are read individually rather than in parallel: `vtysh` on 12
-    containers at once competes for the same Docker exec socket, and the whole
-    sweep already costs ~12 round trips.
-    """
+    """Area inventory."""
     routers: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
 
@@ -214,11 +154,7 @@ def area_inventory(client, lab: dict[str, Any]) -> dict[str, Any]:
 
 
 def validate_move(state: dict[str, Any], interface: str, target: int) -> None:
-    """Refuse an area change that would be invalid. Raises with the reason.
-
-    The backbone rules are enforced here rather than in the UI so that the
-    guarantee holds no matter who calls the endpoint.
-    """
+    """Validate move."""
     if interface not in {i["interface"] for i in state["interfaces"]}:
         raise AreaError(
             f"{interface} is not an OSPF interface on this router, so it has no area to change"
@@ -252,13 +188,7 @@ def validate_move(state: dict[str, Any], interface: str, target: int) -> None:
 def preview_move(
     state: dict[str, Any], lab: dict[str, Any], interface: str, target: int, reachable: dict[str, bool]
 ) -> dict[str, Any]:
-    """Which currently-reachable pairs this move would put at risk.
-
-    `reachable` is the pair -> bool matrix from `/api/lab/reachability`. The move
-    is not simulated -- OSPF has no dry-run -- so this reports the pairs that
-    currently work and touch a router whose backbone participation changes. Those
-    are the ones worth re-probing afterwards.
-    """
+    """Preview move."""
     validate_move(state, interface, target)
 
     device = state["device"]
@@ -297,31 +227,13 @@ def preview_move(
 
 
 def apply_move(client, state: dict[str, Any], interface: str, target: int) -> dict[str, Any]:
-    """Put `interface` into `target`, then read the router back to confirm.
-
-    The read-back is the point: a `vtysh` config line can be accepted and still
-    not take effect (wrong area syntax, an area the router will not join), and
-    returning the post-change state means the UI never has to guess whether the
-    change landed.
-    """
+    """Apply move."""
     before = state["interfaces"]
     moving = next(i for i in before if i["interface"] == interface)
 
     container_name = state["container"]
     container = _container(client, container_name)
 
-    # Two config lines, not one. FRR stores the area as a single value and
-    # refuses to overwrite it in place:
-    #
-    #     Must remove previous area config before changing ospf area
-    #
-    # so `no ip ospf area` has to precede the new assignment. Omitting it makes
-    # vtysh exit 0 while silently keeping the old area, which is why the change
-    # is confirmed by reading the OSPF process back rather than by exit status.
-    #
-    # The whole stanza goes through one config-mode pipe: separate `-c` arguments
-    # each run in exec mode, so `configure terminal` followed by an interface line
-    # is rejected as an unknown command.
     code, out = _exec(
         container,
         [
@@ -339,8 +251,6 @@ def apply_move(client, state: dict[str, Any], interface: str, target: int) -> di
             f"vtysh refused the area change on {container_name}/{interface}: "
             f"{out.strip()[:300] or 'no output'}"
         )
-    # vtysh exits 0 even when it rejects a line, so refusals are detected in the
-    # transcript rather than the exit code.
     if "unknown command" in out.lower() or "% " in out:
         refusal = next(
             (line.strip() for line in out.splitlines() if line.strip().startswith("%")),
@@ -363,9 +273,6 @@ def apply_move(client, state: dict[str, Any], interface: str, target: int) -> di
             "on this link is in the same area, or the interface will not form an adjacency."
         )
 
-    # OSPF only forms an adjacency with an interface in the *same* area, so a
-    # successful area change is also a routing change. Reported rather than
-    # assumed, since it is what tells the caller which pairs to re-probe.
     neighbours = [
         line.split()[0]
         for line in _exec(

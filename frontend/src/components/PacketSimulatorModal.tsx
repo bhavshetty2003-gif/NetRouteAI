@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { NetworkDevice, NetworkCable, PacketSimulationState, PacketGeneratorConfig } from '../types/network';
 import { discoverRoute } from '../utils/networkRouting';
+import { ROUTING_METHOD_LABELS } from '../utils/api';
+import { getMeasuredForwarding } from '../utils/forwardingStore';
 import { isUnassignedIp } from '../utils/validation';
 import {
   Send,
@@ -38,16 +40,10 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
 }) => {
   const [sourceId, setSourceId] = useState<string>('');
   const [targetId, setTargetId] = useState<string>('');
-  const [speed, setSpeed] = useState<number>(400); // 400ms pause between hops
+  const [speed, setSpeed] = useState<number>(400);
   const [genCount, setGenCount] = useState<number>(100);
   const [genInterval, setGenInterval] = useState<number>(100);
 
-  // The pickers have to follow the canvas. Their initial values used to be
-  // read from `devices` at mount, but this modal is always mounted -- it only
-  // hides itself -- so "mount" was the first render of the whole app, when a
-  // fresh account has no devices at all. Both selects were then empty for the
-  // rest of the session, and a device deleted after the modal first opened
-  // left the picks pointing at something that no longer existed.
   const deviceIds = useMemo(() => new Set(devices.map((d) => d.id)), [devices]);
 
   useEffect(() => {
@@ -58,7 +54,6 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
 
   useEffect(() => {
     setTargetId((current) => {
-      // A target that is still on the canvas and is not the source is kept.
       if (current && deviceIds.has(current) && current !== sourceId) return current;
       return devices.find((d) => d.id !== sourceId)?.id ?? '';
     });
@@ -66,8 +61,12 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Calculate route preview
-  const routePreview = sourceId && targetId ? discoverRoute(sourceId, targetId, devices, cables) : null;
+  const measuredForwarding =
+    sourceId && targetId ? getMeasuredForwarding(sourceId, targetId) : null;
+  const routePreview =
+    sourceId && targetId
+      ? discoverRoute(sourceId, targetId, devices, cables, measuredForwarding?.path)
+      : null;
 
   const deviceMap = new Map<string, NetworkDevice>();
   devices.forEach((d) => deviceMap.set(d.id, d));
@@ -86,7 +85,6 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
         id="packet-simulator-modal"
         className="w-full max-w-2xl bg-panel border border-accent/40 rounded-xl shadow-2xl overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-150"
       >
-        {/* Header */}
         <div
           id="packet-sim-header"
           className="flex items-center justify-between px-5 py-3.5 bg-panel border-b border-line"
@@ -115,11 +113,8 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
           </button>
         </div>
 
-        {/* Configuration Body */}
         <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
-          {/* Source & Destination Selection */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Source Device */}
             <div className="p-3 rounded-xl bg-panel/80 border border-line space-y-2">
               <label className="text-xs font-semibold text-accent uppercase tracking-wider block">
                 Source Device
@@ -142,7 +137,6 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
               </div>
             </div>
 
-            {/* Target Device */}
             <div className="p-3 rounded-xl bg-panel/80 border border-line space-y-2">
               <label className="text-xs font-semibold text-accent uppercase tracking-wider block">
                 Destination Device
@@ -166,7 +160,6 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
             </div>
           </div>
 
-          {/* Speed / Hop Pause */}
           <div className="flex items-center justify-between p-3 rounded-xl bg-panel/50 border border-line text-xs">
             <div className="flex items-center space-x-2 text-ink-soft">
               <Clock className="w-4 h-4 text-accent" />
@@ -189,7 +182,6 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
             </div>
           </div>
 
-          {/* Route Discovery & Path Preview */}
           <div className="p-3.5 rounded-xl bg-panel/90 border border-line space-y-2.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-ink-soft flex items-center gap-1.5">
@@ -197,15 +189,39 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
                 <span>Computed Route Path</span>
               </span>
               {routePreview?.success ? (
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-ok-soft text-ok border border-ok">
-                  {routePreview.hops.length} Hops Discovered
-                </span>
+                routePreview.basis === 'measured' ? (
+                  <span
+                    className="text-[11px] font-mono px-2 py-0.5 rounded bg-ai-soft text-ai border border-ai"
+                    title="The chain the lab's traceroute read back for this pair. The packet follows what the routers are really forwarding."
+                  >
+                    {measuredForwarding?.method
+                      ? `${ROUTING_METHOD_LABELS[measuredForwarding.method]} · `
+                      : ''}
+                    lab-measured · {routePreview.hops.length} hops
+                  </span>
+                ) : (
+                  <span
+                    className="text-[11px] font-mono px-2 py-0.5 rounded bg-ok-soft text-ok border border-ok"
+                    title="Shortest-hop walk of the drawn cables. No measurement exists for this pair, or the measured path no longer maps onto the canvas."
+                  >
+                    preview · {routePreview.hops.length} hops
+                  </span>
+                )
               ) : (
                 <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-bad-soft text-bad border border-bad">
                   No Valid Path
                 </span>
               )}
             </div>
+
+            {routePreview?.success &&
+              routePreview.basis === 'canvas' &&
+              measuredForwarding && (
+                <p className="text-[10px] font-mono text-warn">
+                  The lab-measured path for this pair no longer maps onto this canvas, so this is
+                  the shortest-hop preview.
+                </p>
+              )}
 
             {routePreview?.success ? (
               <div className="flex items-center flex-wrap gap-2 pt-1 font-mono text-xs">
@@ -238,7 +254,6 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
             )}
           </div>
 
-          {/* Simulation Log Stream */}
           {simulationState.logs.length > 0 && (
             <div className="p-3 rounded-xl bg-console border border-line space-y-1.5 font-mono text-xs max-h-36 overflow-y-auto">
               <div className="text-[11px] text-console-muted font-sans font-semibold mb-1">Transmission Telemetry:</div>
@@ -260,7 +275,6 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
             </div>
           )}
 
-          {/* Packet Generator */}
           <div className="p-3.5 rounded-xl bg-panel/90 border border-line space-y-3">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-ink-soft flex items-center gap-1.5">
@@ -332,7 +346,6 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
           </div>
         </div>
 
-        {/* Footer Actions */}
         <div className="px-5 py-3 bg-panel border-t border-line flex items-center justify-between">
           <div className="text-xs text-ink-muted">
             Payload: 64-byte Ethernet frame

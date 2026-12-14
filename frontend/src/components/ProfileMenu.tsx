@@ -17,15 +17,6 @@ const initials = (name: string) =>
     .map((part) => part[0]?.toUpperCase() ?? '')
     .join('') || '?';
 
-/**
- * The signed-in user's details, in the top bar, editable except the email.
- *
- * The email field is rendered `readOnly` rather than simply omitted. Hiding it
- * would make the restriction invisible, so a user who wants to change their
- * address would reasonably conclude the feature is missing rather than
- * deliberate; showing it greyed out with a "cannot be changed" note answers the
- * question before it is asked.
- */
 export const ProfileMenu: React.FC<ProfileMenuProps> = ({ user, onUpdated, onSignOut }) => {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -37,8 +28,6 @@ export const ProfileMenu: React.FC<ProfileMenuProps> = ({ user, onUpdated, onSig
   const [saved, setSaved] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
-  // Re-seed the form whenever the canonical user changes (after a save, or a
-  // re-login), so the inputs never drift from what the server actually holds.
   useEffect(() => {
     setName(user.name);
     setAge(String(user.age));

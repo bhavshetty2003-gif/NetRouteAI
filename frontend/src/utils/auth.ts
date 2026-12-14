@@ -1,23 +1,8 @@
-/* ------------------------------------------------------------------ *
- * Accounts, sessions and Google sign-in.
- *
- * The session token lives in localStorage rather than an httpOnly cookie
- * because the API (:8000) and this UI (:3000) are different origins, so a
- * cross-site cookie would need SameSite=None plus CSRF protection to work at
- * all. A deployed build serves both from one origin, where a cookie would have
- * been fine — the token stays where it is either way, because the storage
- * layout is not something to change lightly under a running session store.
- * The cost of that choice is that the token is readable by any script on
- * the page, so nothing here ever injects it into the DOM and no HTML is ever
- * built from a user-supplied string. That is the whole threat model: an XSS bug
- * elsewhere would be able to steal the token.
- * ------------------------------------------------------------------ */
 
 import { API_BASE } from "./config";
 
 const TOKEN_KEY = "netrouteai_session_token";
 
-/** The profile as the backend exposes it. `email` is read-only by design. */
 export interface AuthUser {
   id: number;
   name: string;
@@ -34,7 +19,6 @@ export interface AuthConfig {
   google_client_id: string;
 }
 
-/** An API failure that knows which form field it belongs to. */
 export class AuthError extends Error {
   field: string | null;
   status: number;
@@ -47,16 +31,11 @@ export class AuthError extends Error {
   }
 }
 
-/* ------------------------------------------------------------------ *
- * Token storage
- * ------------------------------------------------------------------ */
 
 export function getToken(): string | null {
   try {
     return localStorage.getItem(TOKEN_KEY);
   } catch {
-    // Private-mode Safari and a blocked-storage Firefox both throw here rather
-    // than returning null, and neither should leave the app unusable.
     return null;
   }
 }
@@ -66,13 +45,9 @@ export function setToken(token: string | null): void {
     if (token) localStorage.setItem(TOKEN_KEY, token);
     else localStorage.removeItem(TOKEN_KEY);
   } catch {
-    /* non-persistent session; the in-memory state still works this page load */
   }
 }
 
-/* ------------------------------------------------------------------ *
- * Requests
- * ------------------------------------------------------------------ */
 
 async function authFetch<T>(
   path: string,
@@ -89,10 +64,6 @@ async function authFetch<T>(
   try {
     response = await fetch(`${API_BASE}${path}`, { ...init, headers });
   } catch {
-    // The port hint is only true in the dev layout, where the browser does talk
-    // to :8000 directly. In a deployed build API_BASE is "" — same origin,
-    // through nginx — so there is no port 8000 for the visitor to check, and
-    // naming one sends them looking at their own machine's port 8000.
     throw new AuthError(
       API_BASE
         ? "Could not reach the NetRouteAI server. Is the backend running on port 8000?"
@@ -106,12 +77,9 @@ async function authFetch<T>(
   try {
     body = await response.json();
   } catch {
-    /* a non-JSON error body is handled by the status check below */
   }
 
   if (!response.ok) {
-    // The auth routes put the message in `detail` as {message, field}; older
-    // or proxy-generated errors put a plain string there. Accept both.
     const detail = (body as { detail?: unknown } | null)?.detail;
     let message = `${action} failed (${response.status})`;
     let field: string | null = null;
@@ -132,17 +100,11 @@ async function authFetch<T>(
   return body as T;
 }
 
-/* ------------------------------------------------------------------ *
- * Endpoints
- * ------------------------------------------------------------------ */
 
 export async function fetchAuthConfig(): Promise<AuthConfig> {
   try {
     return await authFetch<AuthConfig>("/api/auth/config", {}, "Loading sign-in options");
   } catch {
-    // The Google button is the only thing this feeds. If the config call fails
-    // the button simply does not appear, which is a smaller problem than a
-    // login page that cannot render because an optional endpoint is down.
     return { google_enabled: false, google_client_id: "" };
   }
 }
@@ -181,9 +143,6 @@ export async function logoutUser(): Promise<void> {
   try {
     await authFetch("/api/auth/logout", { method: "POST" }, "Sign out");
   } finally {
-    // The local token is cleared either way: if the server call failed the
-    // session may still be live, but keeping a token we could not revoke only
-    // makes the next sign-in confusing. The server row expires on its own.
     setToken(null);
   }
 }
@@ -193,8 +152,6 @@ export async function fetchCurrentUser(): Promise<AuthUser | null> {
     const result = await authFetch<{ user: AuthUser }>("/api/auth/me", {}, "Loading your profile");
     return result.user;
   } catch (error) {
-    // 401 is the expected answer for "no valid session", not a failure worth
-    // showing anyone: the app simply starts signed out.
     if (error instanceof AuthError && error.status === 401) {
       setToken(null);
       return null;
@@ -242,7 +199,6 @@ export async function resetPassword(input: {
   }, "Password reset");
 }
 
-/** Exchange a Google ID token for a session, or a pending registration. */
 export async function signInWithGoogle(credential: string): Promise<
   | { status: "signed_in"; user: AuthUser; token: string }
   | { status: "needs_profile"; pending_token: string; email: string; name: string }
@@ -253,7 +209,6 @@ export async function signInWithGoogle(credential: string): Promise<
   }, "Google sign-in");
 }
 
-/** Finish a Google registration by supplying the two fields Google has no value for. */
 export async function completeGoogleRegistration(input: {
   pending_token: string;
   age: number;

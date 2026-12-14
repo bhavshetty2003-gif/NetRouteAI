@@ -34,7 +34,6 @@ interface NetworkCanvasProps {
   onUpdateCableControlPoint: (cableId: string, controlPoint: { x: number; y: number } | null) => void;
   onDeviceClickInConnectMode: (device: NetworkDevice) => void;
   onDropDevice: (type: 'router' | 'switch' | 'pc', x: number, y: number) => void;
-  // Annotations
   annotations: AnnotationItem[];
   selectedAnnotationId: string | null;
   selectedAnnotationIds: string[];
@@ -52,13 +51,10 @@ interface NetworkCanvasProps {
   currentBorderColor: string;
   currentBorderWidth: number;
   currentOpacity: number;
-  // Marquee box selection
   isMarqueeMode: boolean;
   onSelectAllDevices: () => void;
   onDeleteSelected: () => void;
-  // AI route path highlighting
   aiPathCableIds: Set<string>;
-  // Multi-packet simulation
   packets: Packet[];
 }
 
@@ -103,36 +99,29 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
   packets,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [zoom, setZoom] = useState<number>(1.0); // 0.5 to 2.5
+  const [zoom, setZoom] = useState<number>(1.0);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState<boolean>(false);
   const [startPan, setStartPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  // Dragging state for single or multiple devices
   const [draggingDeviceId, setDraggingDeviceId] = useState<string | null>(null);
   const [dragInitialPositions, setDragInitialPositions] = useState<Map<string, { x: number; y: number }>>(new Map());
   const [dragStartWorld, setDragStartWorld] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  // Dragging state for cable control points
   const [draggingControlPointCableId, setDraggingControlPointCableId] = useState<string | null>(null);
 
-  // Hover state for cable
   const [hoveredCableId, setHoveredCableId] = useState<string | null>(null);
 
-  // Marquee Selection state
   const [marqueeStart, setMarqueeStart] = useState<{ x: number; y: number } | null>(null);
   const [marqueeCurrent, setMarqueeCurrent] = useState<{ x: number; y: number } | null>(null);
 
-  // Drawing Shape in progress
   const [drawingShapeStart, setDrawingShapeStart] = useState<{ x: number; y: number } | null>(null);
   const [drawingShapeCurrent, setDrawingShapeCurrent] = useState<{ x: number; y: number } | null>(null);
 
-  // Annotation dragging
   const [draggingAnnotationId, setDraggingAnnotationId] = useState<string | null>(null);
   const [annotationDragStartWorld, setAnnotationDragStartWorld] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [annotationInitialPositions, setAnnotationInitialPositions] = useState<Map<string, { x: number; y: number }>>(new Map());
 
-  // Annotation resizing
   const [resizingHandle, setResizingHandle] = useState<{
     annotationId: string;
     handle: 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'start' | 'end';
@@ -144,13 +133,10 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     initEndY?: number;
   } | null>(null);
 
-  // Editing text annotation inline
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
 
-  // Context Menu state
   const [contextMenuPos, setContextMenuPos] = useState<ContextMenuPosition | null>(null);
 
-  // Mouse Wheel Zoom (50% to 250%)
   const handleWheel = useCallback((e: WheelEvent) => {
     e.preventDefault();
     const zoomFactor = e.deltaY < 0 ? 1.08 : 0.92;
@@ -164,7 +150,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     return () => el.removeEventListener('wheel', handleWheel);
   }, [handleWheel]);
 
-  // Convert screen client coordinates to canvas world coordinates
   const clientToCanvasCoord = useCallback(
     (clientX: number, clientY: number) => {
       if (!containerRef.current) return { x: 0, y: 0 };
@@ -176,10 +161,8 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     [pan.x, pan.y, zoom]
   );
 
-  // Keyboard Shortcuts (Delete key deletes selected, Escape deselects)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't trigger shortcuts if user is typing in an input or textarea
       if (
         document.activeElement?.tagName === 'INPUT' ||
         document.activeElement?.tagName === 'TEXTAREA'
@@ -201,7 +184,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onDeleteSelected, onSelectDevice, onSelectCable, onSelectAnnotation]);
 
-  // Device Drag Handlers
   const handleDeviceMouseDown = (e: React.MouseEvent, device: NetworkDevice) => {
     e.stopPropagation();
     if (isConnectMode) {
@@ -225,7 +207,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     const world = clientToCanvasCoord(e.clientX, e.clientY);
     setDragStartWorld(world);
 
-    // Track starting positions for all currently selected devices
     const initMap = new Map<string, { x: number; y: number }>();
     const devsToMove = isAlreadySelected && selectedDeviceIds.length > 1 ? selectedDeviceIds : [device.id];
     devices.forEach((d) => {
@@ -236,7 +217,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     setDragInitialPositions(initMap);
   };
 
-  // Cable Control Point Mouse Down
   const handleControlPointMouseDown = (e: React.MouseEvent, cableId: string) => {
     e.stopPropagation();
     setDraggingControlPointCableId(cableId);
@@ -245,7 +225,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     onSelectAnnotation(null);
   };
 
-  // Annotation Mouse Down (for selection & move)
   const handleAnnotationMouseDown = (e: React.MouseEvent, item: AnnotationItem) => {
     e.stopPropagation();
     if (item.isLocked) return;
@@ -259,7 +238,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     setDraggingAnnotationId(item.id);
     setAnnotationDragStartWorld(world);
 
-    // If item is grouped, move all items in group
     const initMap = new Map<string, { x: number; y: number }>();
     const targetGroup = item.groupId;
     annotations.forEach((a) => {
@@ -270,7 +248,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     setAnnotationInitialPositions(initMap);
   };
 
-  // Start Resizing Handle
   const handleResizeHandleMouseDown = (
     e: React.MouseEvent,
     item: AnnotationItem,
@@ -291,19 +268,15 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     });
   };
 
-  // Canvas Mouse Down
   const handleCanvasMouseDown = (e: React.MouseEvent) => {
-    // Only left click initiates interaction
     if (e.button !== 0) return;
 
-    // Dismiss any inline text editing
     if (editingTextId) {
       setEditingTextId(null);
     }
 
     const world = clientToCanvasCoord(e.clientX, e.clientY);
 
-    // 1. Text Tool click -> immediately place text label with blinking cursor
     if (activeDrawingTool === 'text') {
       const newText: AnnotationItem = {
         id: `annot-text-${Date.now()}`,
@@ -333,21 +306,18 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
       return;
     }
 
-    // 2. Shape Creation Tool click -> start drawing shape
     if (activeDrawingTool !== 'select') {
       setDrawingShapeStart(world);
       setDrawingShapeCurrent(world);
       return;
     }
 
-    // 3. Marquee Box Select mode or Shift + click on canvas
     if (isMarqueeMode || e.shiftKey) {
       setMarqueeStart(world);
       setMarqueeCurrent(world);
       return;
     }
 
-    // 4. Default: Deselect all and start Canvas Pan
     onSelectDevice(null);
     onSelectCable(null);
     onSelectAnnotation(null);
@@ -355,11 +325,9 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     setStartPan({ x: e.clientX - pan.x, y: e.clientY - pan.y });
   };
 
-  // Canvas Mouse Move
   const handleMouseMove = (e: React.MouseEvent) => {
     const world = clientToCanvasCoord(e.clientX, e.clientY);
 
-    // 1. Moving Devices
     if (draggingDeviceId && dragInitialPositions.size > 0) {
       const dx = world.x - dragStartWorld.x;
       const dy = world.y - dragStartWorld.y;
@@ -381,7 +349,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
       return;
     }
 
-    // 2. Moving Cable Control Point
     if (draggingControlPointCableId) {
       onUpdateCableControlPoint(draggingControlPointCableId, {
         x: Math.round(world.x),
@@ -390,7 +357,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
       return;
     }
 
-    // 3. Moving Annotations
     if (draggingAnnotationId && annotationInitialPositions.size > 0) {
       const dx = world.x - annotationDragStartWorld.x;
       const dy = world.y - annotationDragStartWorld.y;
@@ -404,7 +370,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
       return;
     }
 
-    // 4. Resizing Annotation Handle
     if (resizingHandle) {
       const { annotationId, handle, initX, initY, initW, initH } = resizingHandle;
 
@@ -436,19 +401,16 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
       return;
     }
 
-    // 5. Drawing Shape in Progress
     if (drawingShapeStart) {
       setDrawingShapeCurrent(world);
       return;
     }
 
-    // 6. Marquee Box Selecting
     if (marqueeStart) {
       setMarqueeCurrent(world);
       return;
     }
 
-    // 7. Panning
     if (isPanning) {
       setPan({
         x: e.clientX - startPan.x,
@@ -457,21 +419,16 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     }
   };
 
-  // Canvas Mouse Up
   const handleMouseUp = () => {
-    // 1. Finish Device Drag
     setDraggingDeviceId(null);
     setDragInitialPositions(new Map());
 
-    // 2. Finish Cable Control Drag
     setDraggingControlPointCableId(null);
 
-    // 3. Finish Annotation Drag or Resize
     setDraggingAnnotationId(null);
     setAnnotationInitialPositions(new Map());
     setResizingHandle(null);
 
-    // 4. Finish Drawing Shape
     if (drawingShapeStart && drawingShapeCurrent) {
       const minX = Math.min(drawingShapeStart.x, drawingShapeCurrent.x);
       const minY = Math.min(drawingShapeStart.y, drawingShapeCurrent.y);
@@ -502,18 +459,15 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
       setDrawingShapeCurrent(null);
     }
 
-    // 5. Finish Marquee Selection
     if (marqueeStart && marqueeCurrent) {
       const minX = Math.min(marqueeStart.x, marqueeCurrent.x);
       const maxX = Math.max(marqueeStart.x, marqueeCurrent.x);
       const minY = Math.min(marqueeStart.y, marqueeCurrent.y);
       const maxY = Math.max(marqueeStart.y, marqueeCurrent.y);
 
-      // Only perform selection if drag was intentional (> 5px)
       if (maxX - minX > 5 || maxY - minY > 5) {
         const enclosedDeviceIds: string[] = [];
         devices.forEach((dev) => {
-          // Device center is ~ +32, +32
           const devCenterX = dev.x + 32;
           const devCenterY = dev.y + 32;
           if (
@@ -534,11 +488,9 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
       setMarqueeCurrent(null);
     }
 
-    // 6. Finish Pan
     setIsPanning(false);
   };
 
-  // Right Click Context Menu
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     const world = clientToCanvasCoord(e.clientX, e.clientY);
@@ -550,7 +502,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     });
   };
 
-  // Context Menu Actions
   const handleContextAddShape = (type: ShapeType, atX: number, atY: number) => {
     const isLineOrArrow = type === 'line' || type === 'arrow';
     const newShape: AnnotationItem = {
@@ -600,7 +551,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     setEditingTextId(newText.id);
   };
 
-  // HTML5 Drag and Drop from Palette
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
@@ -615,11 +565,9 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     }
   };
 
-  // Build device lookup map
   const deviceMap = new Map<string, NetworkDevice>();
   devices.forEach((d) => deviceMap.set(d.id, d));
 
-  // Determine current active hop for packet animation
   const activeHop: PacketHop | undefined = simulationState.active
     ? simulationState.hops[simulationState.currentHopIndex]
     : undefined;
@@ -646,7 +594,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
         deviceMap.get(simulationState.hops[simulationState.droppedAtHop].fromDeviceId)
       : null;
 
-  // Helper: get pixel position of a multi-packet on its current cable
   const getPacketPosition = (
     packet: Packet,
     devMap: Map<string, NetworkDevice>,
@@ -674,17 +621,14 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     return getPointOnCable(x1, y1, x2, y2, cable.controlPoint, packet.progress);
   };
 
-  // Render Background Shapes (ordered by layerOrder)
   const backgroundShapes = annotations
     .filter((a) => a.type !== 'text')
     .sort((a, b) => a.layerOrder - b.layerOrder);
 
-  // Render Text Annotations (Rendered above devices so always legible)
   const textAnnotations = annotations
     .filter((a) => a.type === 'text')
     .sort((a, b) => a.layerOrder - b.layerOrder);
 
-  // Active selected annotation object
   const activeSelectedAnnot = annotations.find((a) => a.id === selectedAnnotationId) || null;
 
   return (
@@ -710,7 +654,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
           : 'cursor-grab'
       }`}
     >
-      {/* Grid Blueprint Pattern Layer */}
       <svg
         id="topology-grid-pattern-svg"
         className="absolute inset-0 w-full h-full pointer-events-none"
@@ -740,8 +683,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
         <rect width="100%" height="100%" fill="url(#net-big-grid)" opacity="0.4" />
       </svg>
 
-      {/* Main SVG World: Layer 1 Background Shapes, Layer 2 Cables & Packets
-          NOTE: Set overflow="visible" and style={{ overflow: 'visible' }} so cables on edges are never cut off! */}
       <svg
         id="topology-world-svg"
         className="absolute inset-0 w-full h-full overflow-visible"
@@ -752,7 +693,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
         }}
       >
         <defs>
-          {/* Glowing packet filters */}
           <filter id="packetGlowGreen" x="-50%" y="-50%" width="200%" height="200%">
             <feGaussianBlur stdDeviation="3.5" result="blur" />
             <feFlood floodColor="#10B981" result="color" />
@@ -783,7 +723,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
             </feMerge>
           </filter>
 
-          {/* Arrow markers for straight line & flow arrows */}
           <marker
             id="arrowhead-cyan"
             markerWidth="8"
@@ -806,7 +745,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
           </marker>
         </defs>
 
-        {/* LAYER 1: BACKGROUND ANNOTATION SHAPES (RECTANGLES, CIRCLES, ELLIPSES, LINES, ARROWS) */}
         <g id="layer-background-annotations">
           {backgroundShapes.map((item) => {
             const isSelected = selectedAnnotationId === item.id || selectedAnnotationIds.includes(item.id);
@@ -820,7 +758,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                 className={item.isLocked ? 'cursor-default' : 'cursor-move'}
                 onMouseDown={(e) => handleAnnotationMouseDown(e, item)}
               >
-                {/* 1. Rectangle */}
                 {item.type === 'rect' && (
                   <rect
                     x={item.x}
@@ -835,7 +772,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                   />
                 )}
 
-                {/* 2. Rounded Rectangle */}
                 {item.type === 'rounded-rect' && (
                   <rect
                     x={item.x}
@@ -852,7 +788,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                   />
                 )}
 
-                {/* 3. Circle */}
                 {item.type === 'circle' && (
                   <circle
                     cx={item.x + item.width / 2}
@@ -866,7 +801,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                   />
                 )}
 
-                {/* 4. Ellipse */}
                 {item.type === 'ellipse' && (
                   <ellipse
                     cx={item.x + item.width / 2}
@@ -881,7 +815,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                   />
                 )}
 
-                {/* 5. Straight Line */}
                 {item.type === 'line' && (
                   <line
                     x1={item.x}
@@ -895,7 +828,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                   />
                 )}
 
-                {/* 6. Arrow */}
                 {item.type === 'arrow' && (
                   <line
                     x1={item.x}
@@ -910,10 +842,8 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                   />
                 )}
 
-                {/* Selection Highlight & Resize Handles (if selected and not locked) */}
                 {isSelected && (
                   <g className="pointer-events-auto">
-                    {/* Bounding Box Outline */}
                     {item.type !== 'line' && item.type !== 'arrow' ? (
                       <rect
                         x={item.x - 2}
@@ -938,12 +868,10 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                       />
                     )}
 
-                    {/* Resize Handles (8 handles for bounding box, 2 for lines/arrows) */}
                     {!item.isLocked && (
                       <>
                         {item.type !== 'line' && item.type !== 'arrow' ? (
                           <>
-                            {/* NW Handle */}
                             <rect
                               x={item.x - 5}
                               y={item.y - 5}
@@ -955,7 +883,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                               className="cursor-nw-resize"
                               onMouseDown={(e) => handleResizeHandleMouseDown(e, item, 'nw')}
                             />
-                            {/* NE Handle */}
                             <rect
                               x={item.x + item.width - 5}
                               y={item.y - 5}
@@ -967,7 +894,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                               className="cursor-ne-resize"
                               onMouseDown={(e) => handleResizeHandleMouseDown(e, item, 'ne')}
                             />
-                            {/* SE Handle */}
                             <rect
                               x={item.x + item.width - 5}
                               y={item.y + item.height - 5}
@@ -979,7 +905,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                               className="cursor-se-resize"
                               onMouseDown={(e) => handleResizeHandleMouseDown(e, item, 'se')}
                             />
-                            {/* SW Handle */}
                             <rect
                               x={item.x - 5}
                               y={item.y + item.height - 5}
@@ -994,7 +919,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                           </>
                         ) : (
                           <>
-                            {/* Line Start Handle */}
                             <circle
                               cx={item.x}
                               cy={item.y}
@@ -1005,7 +929,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                               className="cursor-crosshair"
                               onMouseDown={(e) => handleResizeHandleMouseDown(e, item, 'start')}
                             />
-                            {/* Line End Handle */}
                             <circle
                               cx={item.endX ?? item.x + item.width}
                               cy={item.endY ?? item.y + item.height}
@@ -1027,7 +950,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
           })}
         </g>
 
-        {/* Temporary Shape Preview while Drawing */}
         {drawingShapeStart && drawingShapeCurrent && (
           <g id="temp-drawing-shape-preview">
             {activeDrawingTool === 'rect' && (
@@ -1103,7 +1025,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
           </g>
         )}
 
-        {/* LAYER 2: CONNECTION CABLES & PORTS */}
         <g id="layer-cables">
           {cables.map((cable) => {
             const fromDev = deviceMap.get(cable.fromDeviceId);
@@ -1119,7 +1040,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
             const isHovered = hoveredCableId === cable.id;
             const isOnAiPath = aiPathCableIds.has(cable.id);
 
-            // Congestion-based color: green → yellow → orange → red
             const currentPackets = cable.currentPackets ?? 0;
             const bandwidth = cable.bandwidth ?? 100;
             const utilization = Math.min(1, currentPackets / Math.max(1, bandwidth));
@@ -1146,7 +1066,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
 
             return (
               <g key={cable.id} id={`cable-group-${cable.id}`}>
-                {/* Invisible wider hit area for easy clicking & hovering */}
                 <path
                   d={pathD}
                   stroke="transparent"
@@ -1163,7 +1082,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                   }}
                 />
 
-                {/* Cable Glow when selected or on AI path */}
                 {(isSelected || isOnAiPath) && (
                   <path
                     d={pathD}
@@ -1175,7 +1093,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                   />
                 )}
 
-                {/* Cable Outer Stroke */}
                 <path
                   d={pathD}
                   stroke={
@@ -1198,7 +1115,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                   className="transition-colors duration-150"
                 />
 
-                {/* Editable Control Point Handle (●) */}
                 {(isSelected || isHovered || hasCustomCurve) && (
                   <g className="cursor-grab active:cursor-grabbing">
                     {hasCustomCurve && (
@@ -1231,7 +1147,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                   </g>
                 )}
 
-                {/* Small Port Name Labels */}
                 <g className="pointer-events-none select-none text-[9px] font-mono fill-ink-soft">
                   <rect
                     x={p1X - 16}
@@ -1268,7 +1183,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
           })}
         </g>
 
-        {/* LAYER 3: PACKET TRANSMISSION ANIMATION FRAME */}
         {simulationState.active && packetCoord && (
           <g
             id="simulated-packet-frame"
@@ -1333,7 +1247,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
           </g>
         )}
 
-        {/* LAYER 3b: MULTI-PACKET SIMULATION — all active packets */}
         <g id="layer-multi-packets">
           {packets
             .filter((p) => p.status === 'routing' || p.status === 'transmitting')
@@ -1347,9 +1260,7 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                   transform={`translate(${pos.x}, ${pos.y})`}
                   filter="url(#packetGlowCyan)"
                 >
-                  {/* Packet dot */}
                   <circle cx="0" cy="0" r="6" fill={packet.color} stroke="#FFFFFF" strokeWidth="1.5" />
-                  {/* Ping ring */}
                   <circle
                     cx="0"
                     cy="0"
@@ -1366,7 +1277,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
             })}
         </g>
 
-        {/* Dropped packet indicators */}
         <g id="layer-dropped-packets">
           {packets
             .filter((p) => p.status === 'dropped' || p.status === 'failed')
@@ -1384,7 +1294,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
             })}
         </g>
 
-        {/* Marquee Selection Visual Box */}
         {marqueeStart && marqueeCurrent && (
           <rect
             id="marquee-selection-rect"
@@ -1401,7 +1310,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
         )}
       </svg>
 
-      {/* LAYER 4: DEVICES (ROUTERS, SWITCHES, PCS) */}
       <div
         id="topology-devices-layer"
         className="absolute inset-0 pointer-events-none"
@@ -1438,7 +1346,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                   : 'z-10'
               }`}
             >
-              {/* Selection Ring / Connect Mode Highlight */}
               <div
                 className={`relative p-1 rounded-2xl transition-all ${
                   isConnectSource
@@ -1455,7 +1362,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                 <DeviceIcon type={device.type} size={58} isSelected={isSelected || isConnectSource} />
               </div>
 
-              {/* Device Label: Name & Primary IP */}
               <div className="absolute top-[66px] flex flex-col items-center pointer-events-none whitespace-nowrap">
                 <span
                   className={`text-xs font-bold font-mono px-1.5 py-0.5 rounded shadow-sm border transition-colors ${
@@ -1475,7 +1381,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
         })}
       </div>
 
-      {/* LAYER 5: TEXT LABELS & ANNOTATIONS (Rendered above devices so always legible) */}
       <div
         id="topology-text-annotations-layer"
         className="absolute inset-0 pointer-events-none"
@@ -1576,7 +1481,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
         })}
       </div>
 
-      {/* Multi-Selection Counter & Quick Action Bar */}
       {selectedDeviceIds.length > 1 && (
         <div
           id="multi-selection-actions-bar"
@@ -1597,7 +1501,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
         </div>
       )}
 
-      {/* Bottom Right Floating Zoom Indicator & Controls */}
       <div
         id="topology-zoom-controls"
         className="absolute bottom-4 right-4 flex items-center space-x-2 bg-panel/90 backdrop-blur-md border border-line rounded-xl p-1.5 shadow-xl z-30 select-none text-xs text-ink-soft font-mono"
@@ -1639,7 +1542,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
         </button>
       </div>
 
-      {/* Top Floating Status Indicator when in Connect Mode or Simulating */}
       {isConnectMode && (
         <div
           id="connect-mode-banner"
@@ -1654,7 +1556,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
         </div>
       )}
 
-      {/* Live Simulation Progress Banner */}
       {simulationState.active && (
         <div
           id="simulation-progress-banner"
@@ -1677,7 +1578,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
         </div>
       )}
 
-      {/* Right-Click Context Menu */}
       <CanvasContextMenu
         position={contextMenuPos}
         onClose={() => setContextMenuPos(null)}

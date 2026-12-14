@@ -26,12 +26,9 @@ interface ToolbarProps {
   onSelectPreset: (preset: 'star' | 'mesh' | 'tree' | 'bus' | 'ring') => void;
   onResetCanvas: () => void;
   isSimulating: boolean;
-  /** Sends the drawn topology to the backend, which builds it as the lab. */
   onDeploy: () => void;
   isDeploying: boolean;
-  /** False when the canvas does not yet have enough to build a lab. */
   canDeploy: boolean;
-  // Drawing Palette & Multi-select props
   isDrawingPaletteOpen: boolean;
   onToggleDrawingPalette: () => void;
   onSelectAllDevices: () => void;
@@ -67,9 +64,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       id="network-designer-toolbar"
       className="h-12 bg-panel border-b border-line px-4 flex items-center justify-between select-none z-10 shrink-0"
     >
-      {/* Primary Action Buttons */}
       <div className="flex items-center space-x-2">
-        {/* Connect Cable Mode Button */}
         <button
           id="toolbar-connect-btn"
           onClick={onToggleConnectMode}
@@ -84,7 +79,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <span>{isConnectMode ? 'Connecting...' : 'Connect'}</span>
         </button>
 
-        {/* Drawing Palette Button */}
         <button
           id="toolbar-drawing-palette-btn"
           onClick={onToggleDrawingPalette}
@@ -102,7 +96,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           )}
         </button>
 
-        {/* Drag All / Box Selection Toggle */}
         <button
           id="toolbar-marquee-select-btn"
           onClick={onToggleMarqueeMode}
@@ -117,7 +110,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <span>{isMarqueeMode ? 'Box Select (Active)' : 'Box Select'}</span>
         </button>
 
-        {/* Select All Button */}
         <button
           id="toolbar-select-all-btn"
           onClick={onSelectAllDevices}
@@ -128,8 +120,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <span>Select All</span>
         </button>
 
-        {/* Deploy Button — sends the drawn topology to the backend, which
-            generates the compose + FRR config and starts the lab. */}
         <button
           id="toolbar-deploy-btn"
           onClick={onDeploy}
@@ -151,7 +141,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <span>{isDeploying ? 'Deploying...' : 'Deploy'}</span>
         </button>
 
-        {/* Send Packet Button */}
         <button
           id="toolbar-send-packet-btn"
           onClick={onOpenPacketSimulator}
@@ -169,7 +158,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
         <div className="h-5 w-px bg-panel mx-1" />
 
-        {/* Delete Selected / Delete All Button */}
         <button
           id="toolbar-delete-btn"
           onClick={onDeleteSelected}
@@ -191,7 +179,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
         <div className="h-5 w-px bg-panel mx-1" />
 
-        {/* Presets Dropdown */}
         <div className="relative">
           <button
             id="toolbar-presets-dropdown-btn"
@@ -258,7 +245,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         </div>
       </div>
 
-      {/* Secondary Actions (Save, Load, Clear) */}
       <div className="flex items-center space-x-2">
         <button
           id="toolbar-save-btn"

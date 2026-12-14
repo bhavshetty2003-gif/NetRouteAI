@@ -1,18 +1,4 @@
-"""HTTP surface for accounts, sessions, password reset and Google sign-in.
-
-The endpoints live here rather than in `main.py` so `main.py` keeps its single
-responsibility of orchestrating the network API, and so the whole auth surface
-can be read in one place.
-
-Every route takes the bearer token from the `Authorization` header. The frontend
-keeps it in localStorage and sends it on each call, which avoids the cross-origin
-cookie problems this deployment would otherwise hit (API on :8000, UI on :3000).
-
-The session token is *not* enough to change an email address: there is no route
-that accepts an email update, and `update_profile` never reads one from the body.
-That is the whole mechanism by which the address stays immutable -- there is
-simply no code path that can write it.
-"""
+"""HTTP surface for accounts, sessions, password reset and Google sign-in."""
 
 from __future__ import annotations
 
@@ -28,7 +14,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 def _bearer(authorization: Optional[str]) -> Optional[str]:
-    """Pull the token out of an `Authorization: Bearer ...` header."""
+    """Bearer."""
     if not authorization:
         return None
     parts = authorization.split(None, 1)
@@ -49,22 +35,13 @@ def _require(token: Optional[str]) -> dict[str, Any]:
 
 
 def _fail(exc: auth_service.AuthError) -> HTTPException:
-    """Turn an `AuthError` into a 4xx whose body names the offending field.
-
-    `detail` is an object here rather than the bare string the rest of this API
-    uses, because the register form needs to know *which* input to mark: telling
-    a user "passwords do not match" without saying which password field is the
-    one they typed wrong is only half an answer.
-    """
+    """Fail."""
     return HTTPException(
         status_code=exc.status,
         detail={"message": exc.message, "field": exc.field},
     )
 
 
-# --------------------------------------------------------------------------- #
-# Schemas
-# --------------------------------------------------------------------------- #
 class RegisterRequest(BaseModel):
     name: str
     age: int
@@ -102,27 +79,16 @@ class ResetPasswordRequest(BaseModel):
 
 
 class ProfileUpdateRequest(BaseModel):
-    """Only the editable fields. Email is absent by design and cannot be added."""
+    """Profile update request."""
 
     name: Optional[str] = None
     age: Optional[int] = None
     mobile: Optional[str] = None
 
 
-# --------------------------------------------------------------------------- #
-# Routes
-# --------------------------------------------------------------------------- #
 @router.get("/config")
 def auth_config() -> dict[str, Any]:
-    """What the login page needs to know before anyone has signed in.
-
-    The frontend calls this to decide whether to draw the Google button, and it
-    takes the client id from *here* rather than carrying its own copy. A client
-    id pasted in two places is a client id that works in the browser and fails
-    on the server (or the reverse), which is exactly the mismatch that makes
-    "invalid audience" errors so hard to read. There is one place to set it:
-    `GOOGLE_CLIENT_ID` in `auth.py`, or the environment variable of that name.
-    """
+    """Auth config."""
     auth_db.init_auth_db()
     auth_db.purge_expired()
     client_id = auth_service.GOOGLE_CLIENT_ID

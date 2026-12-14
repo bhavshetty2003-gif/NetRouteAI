@@ -15,11 +15,8 @@ import { ProfileMenu } from '../ProfileMenu';
 import type { AuthUser } from '../../utils/auth';
 interface HomeViewProps {
   onLaunchDesigner: () => void;
-  /** Opens the real sign-in / register overlay. */
   onOpenAuth: () => void;
-  /** The signed-in account, so the header can show it and offer sign-out. */
   user: AuthUser | null;
-  /** Persists an edit made in the profile menu. */
   onUserUpdated: (user: AuthUser) => void;
   onSignOut: () => void;
   onOpenDocs?: () => void;
@@ -35,41 +32,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
 }) => {
   const [activeTabPreview, setActiveTabPreview] = useState<'ai' | 'ospf'>('ai');
 
-  /* This page deliberately reads nothing from the backend.
-   *
-   * It used to, and that made the landing page describe one person's lab rather
-   * than the product: whoever deployed last decided what a stranger saw on their
-   * first visit, including their router IDs, their area count and their ABRs.
-   * Two accounts, one machine, two different home pages.
-   *
-   * It also used to show a convergence time of "< 0.4ms", a bridge list of
-   * "br-net0 ... br-net4", a latency of "18.8 ms" beside an AI figure of
-   * "12.4 ms (-34%)", and a jitter of "0.8 ms" -- none of which came from
-   * anywhere. Replacing those with live reads fixed the fabrication but created
-   * this problem, and replacing them with fresh constants would only reintroduce
-   * the first one.
-   *
-   * So the page now carries no numbers at all. Every figure the product produces
-   * is measured in the lab on demand, and the Analytics page prints the command
-   * that produced each one next to it. Nothing here is a claim about a network;
-   * everything here is a description of what the software does. */
 
   return (
     <div
       id="home-landing-root"
       className="min-h-screen bg-base text-ink flex flex-col font-sans selection:bg-accent/30 selection:text-accent relative overflow-x-hidden bg-grid-pattern"
     >
-      {/* Dynamic Ambient Background Glows spanning full sides */}
       <div className="absolute top-0 left-1/4 w-96 h-96 bg-accent/10 rounded-full blur-3xl pointer-events-none -z-10" />
       <div className="absolute top-1/3 right-10 w-[30rem] h-[30rem] bg-info/10 rounded-full blur-3xl pointer-events-none -z-10" />
       <div className="absolute bottom-10 left-10 w-96 h-96 bg-info/10 rounded-full blur-3xl pointer-events-none -z-10" />
 
-      {/* 1. Full-Width Responsive Navigation Bar */}
       <header
         id="home-navbar"
         className="h-16 border-b border-line/80 bg-panel/80 backdrop-blur-md px-4 sm:px-8 lg:px-12 flex items-center justify-between z-30 sticky top-0"
       >
-        {/* Brand with Status */}
         <div className="flex items-center space-x-3">
           <div className="p-2 rounded-xl bg-gradient-to-br from-accent-soft to-base border border-accent/40 text-accent shadow-md shadow-lift-strong">
             <Network className="w-5 h-5 text-accent" />
@@ -81,7 +57,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
 
-        {/* Action Controls */}
         <div className="flex items-center space-x-3">
           {user ? (
             <ProfileMenu user={user} onUpdated={onUserUpdated} onSignOut={onSignOut} />
@@ -98,9 +73,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </header>
 
-      {/* 2. Expansive Widescreen Hero Section - Filling the page sides */}
       <main className="flex-1 flex flex-col w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-8 lg:py-12">
-        {/* Top Centered Headline */}
         <div className="text-center max-w-4xl mx-auto mb-10">
           <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-accent-soft/80 border border-accent/40 text-accent text-xs font-mono mb-5 shadow-sm shadow-lift-strong">
             <span className="w-2 h-2 rounded-full bg-accent animate-pulse" />
@@ -127,14 +100,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
 
-        {/* 3-Column Widescreen Showcase: Fills the left, center, and right sides */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 w-full items-stretch">
-          
-          {/* LEFT SIDE COLUMN: what gets built, and from what (3 cols on lg) */}
+
           <div className="lg:col-span-3 flex flex-col space-y-4">
-            {/* Describes what the deploy step does. No counts: how many routers
-                exist depends on the topology the reader has drawn, which is
-                exactly the kind of figure that does not belong here. */}
             <div className="p-4 rounded-2xl bg-panel/80 border border-line/90 shadow-xl flex-1 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between space-x-2 pb-2.5 border-b border-line text-xs font-mono text-accent font-semibold">
@@ -163,7 +131,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
             </div>
 
-            {/* Device Catalog Preview Card */}
             <div className="p-4 rounded-2xl bg-panel/80 border border-line/90 shadow-xl space-y-3">
               <div className="text-xs font-mono font-semibold text-ink-soft flex items-center gap-2">
                 <Server className="w-4 h-4 text-info" />
@@ -186,10 +153,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
 
-          {/* CENTER STAGE: Live Interactive Topology Simulation (6 cols on lg) */}
           <div className="lg:col-span-6 flex flex-col">
             <div className="p-5 rounded-2xl bg-panel/90 border border-line shadow-2xl relative overflow-hidden flex flex-col h-full justify-between">
-              {/* Card Header with Mode Toggle */}
               <div className="flex flex-wrap items-center justify-between pb-3.5 border-b border-line text-xs font-mono gap-2">
                 <div className="flex items-center space-x-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-bad/70" />
@@ -197,7 +162,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <span className="w-2.5 h-2.5 rounded-full bg-ok/70" />
                   <span className="ml-2 text-ink font-semibold">How a Path Is Chosen</span>
                 </div>
-                
+
                 <div className="flex items-center bg-panel p-0.5 rounded-lg border border-line">
                   <button
                     onClick={() => setActiveTabPreview('ai')}
@@ -222,9 +187,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </div>
               </div>
 
-              {/* Topology Diagram Node Graph */}
               <div className="py-8 px-2 flex flex-wrap items-center justify-center gap-3 sm:gap-6 font-mono text-xs my-auto">
-                {/* Node 1: PC1 */}
                 <div className="flex flex-col items-center space-y-1.5">
                   <div className="p-3.5 rounded-xl bg-panel border border-line text-accent shadow-md">
                     <Radio className="w-5 h-5 text-accent" />
@@ -233,13 +196,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <span className="text-[10px] text-ink-muted">a host on a LAN</span>
                 </div>
 
-                {/* Link 1 */}
                 <div className="flex items-center text-accent">
                   <span className="h-0.5 w-6 sm:w-10 bg-gradient-to-r from-accent to-info animate-pulse" />
                   <ArrowRight className="w-3.5 h-3.5 -ml-1 text-info" />
                 </div>
 
-                {/* Node 2: Switch 1 */}
                 <div className="flex flex-col items-center space-y-1.5">
                   <div className="p-3.5 rounded-xl bg-panel border border-line text-info shadow-md">
                     <Layers className="w-5 h-5 text-info" />
@@ -248,13 +209,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <span className="text-[10px] text-ink-muted">one access VLAN</span>
                 </div>
 
-                {/* Link 2 */}
                 <div className="flex items-center text-info">
                   <span className="h-0.5 w-6 sm:w-10 bg-gradient-to-r from-info to-ok animate-pulse" />
                   <ArrowRight className="w-3.5 h-3.5 -ml-1 text-ok" />
                 </div>
 
-                {/* Node 3: Core Router */}
                 <div className="flex flex-col items-center space-y-1.5">
                   <div className={`p-3.5 rounded-xl bg-panel border text-ok shadow-lg ${
                     activeTabPreview === 'ai' ? 'border-accent shadow-lift-strong' : 'border-line'
@@ -267,13 +226,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   </span>
                 </div>
 
-                {/* Link 3 */}
                 <div className="flex items-center text-ok">
                   <span className="h-0.5 w-6 sm:w-10 bg-gradient-to-r from-ok to-accent animate-pulse" />
                   <ArrowRight className="w-3.5 h-3.5 -ml-1 text-accent" />
                 </div>
 
-                {/* Node 4: Gateway Cloud */}
                 <div className="flex flex-col items-center space-y-1.5">
                   <div className="p-3.5 rounded-xl bg-panel border border-line text-accent shadow-md">
                     <Terminal className="w-5 h-5 text-accent" />
@@ -283,11 +240,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </div>
               </div>
 
-              {/* What each method decides and what it decides with. The old
-                  cells here were "Method / Chosen by / Effect", where "Effect"
-                  read "static routes" -- correct, and jargon that made the
-                  panel look like an implementation note. These say what the
-                  decision is about instead. */}
               <div className="p-3 rounded-xl bg-panel/80 border border-line text-xs font-mono grid grid-cols-3 gap-2 text-center">
                 <div>
                   <div className="text-[10px] text-ink-muted uppercase">Input</div>
@@ -307,13 +259,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
 
-          {/* RIGHT SIDE COLUMN: AI Predictive Engine & Cisco CLI Terminal (3 cols on lg) */}
           <div className="lg:col-span-3 flex flex-col space-y-4">
-            {/* What the model is and is not. The row counts lived here and were
-                removed: they are a property of whatever data this installation
-                has collected, so they told a first-time visitor about someone
-                else's work rather than about the product. The Analytics page
-                still prints them, where they are relevant to a result. */}
             <div className="p-4 rounded-2xl bg-panel/80 border border-line/90 shadow-xl flex-1 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between space-x-2 pb-2.5 border-b border-line text-xs font-mono text-ok font-semibold">
@@ -341,10 +287,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
             </div>
 
-            {/* CLI card -- describes the capability, lists no device names. The old
-                version printed the router IDs of whichever lab happened to be
-                running, which was the clearest case of one person's topology
-                appearing on another person's home page. */}
             <div className="p-4 rounded-2xl bg-panel/80 border border-line/90 shadow-xl space-y-2">
               <div className="text-xs font-mono font-semibold text-ink-soft flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
@@ -366,9 +308,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
 
-        {/* What the site does, as a workflow. This is the part a visitor cannot
-            infer from a screenshot: each card below names an action, says what
-            it produces, and says which measurement backs it up. */}
         <section className="mt-16" aria-labelledby="how-it-works-heading">
           <div className="max-w-2xl">
             <h2
@@ -421,7 +360,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </ol>
         </section>
 
-        {/* 4-Card Expansive Full-Width Bento Grid */}
         <div className="mt-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 w-full">
           <div className="p-5 rounded-2xl bg-panel/60 border border-line/90 hover:border-accent/50 transition-all space-y-2.5">
             <div className="w-9 h-9 rounded-xl bg-accent-soft border border-accent/30 flex items-center justify-center text-accent">
@@ -468,7 +406,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </main>
 
-      {/* Modern High-Tech Footer */}
       <footer className="py-6 border-t border-line/80 bg-panel/60 text-xs text-ink-muted font-mono text-center">
         <div className="max-w-[1440px] mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>NetRouteAI • Visual Network Topology Designer & AI Packet Simulator</span>

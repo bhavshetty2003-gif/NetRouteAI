@@ -1,27 +1,5 @@
 #!/usr/bin/env python3
-"""Report -- and repair -- the Docker networks that are stealing this machine's own.
-
-Every Docker bridge network becomes a route on the host, and that route has
-metric 0. The route a laptop's wifi gets from DHCP has metric 600. So a
-network whose subnet is the one the machine is already on does not sit next
-to it: the kernel prefers Docker's route, the machine sends its traffic to
-its router through the bridge, the router stops answering, and the desktop
-shows an unidentified network -- a question mark on the wifi icon, with no
-internet on the machine that is running the lab.
-
-This finds the networks doing that, and can remove the ones the lab created.
-
-It also does the second half of the repair, which is the half that is easy
-to forget: the machine's DHCP request failed while the bad route was in
-place, so it is associated with the access point and has no address. Putting
-the route right does not make the lease arrive by itself; the request has to
-be made again. `--fix` does both.
-
-Usage:
-    python lab_doctor.py           report what is wrong
-    python lab_doctor.py --fix     remove the lab's conflicting networks too
-    python lab_doctor.py --reseat  only ask the network for an address again
-"""
+"""Report -- and repair -- the Docker networks that are stealing this machine's own."""
 
 from __future__ import annotations
 
@@ -37,15 +15,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import host_networks
 from host_networks import conflict_for
 
-# The lab's own compose project. Its networks are the lab's, and they are
-# removed on every deploy -- so they are the ones this tool may remove.
 LAB_PROJECT = "netrouteai"
 
-# The application stack's compose project. Its network is created before the
-# backend starts and lives until the stack is brought down.
 APP_PROJECT = "netrouteai-app"
 
-# The label Docker Compose puts on every container and network it creates.
 COMPOSE_PROJECT_LABEL = "com.docker.compose.project"
 
 
@@ -70,29 +43,14 @@ def _project(network) -> str:
 
 
 def _is_lab_network(network) -> bool:
-    """Whether a network is one the lab created.
-
-    Compose names the lab's networks `netrouteai_n00`, `netrouteai_n01` and
-    labels them with the lab's project. Either mark is enough: a network made
-    by an older version of the lab, or by hand, has the name but not the
-    label.
-
-    The application stack's own network is `netrouteai-app_default` -- a
-    different project, and a different name -- so neither mark catches it.
-    """
+    """Is lab network."""
     return _project(network) == LAB_PROJECT or network.name.startswith(
         f"{LAB_PROJECT}_n"
     )
 
 
 def _advice(network) -> list[str]:
-    """How to move a network this tool will not remove.
-
-    The doctor removes the lab's own networks and nothing else: somebody
-    else's network is not this repository's business. But a network that stays
-    in place keeps taking the machine's route, so the report has to say what
-    to do about it rather than only naming it.
-    """
+    """Advice."""
     project = _project(network)
     name = network.name
 
@@ -131,21 +89,12 @@ def _advice(network) -> list[str]:
 
 
 def _free_suggestion() -> str:
-    """A subnet to suggest for a network that has to be moved.
-
-    The benchmarking range is the obvious candidate: no consumer router, no
-    phone hotspot and none of the lab's own address classes use it.
-    """
+    """Free suggestion."""
     return "198.18.0.0/15"
 
 
 def _wireless_interface() -> str:
-    """The machine's own wireless interface, if it has one.
-
-    Used only to print a reconnect command the reader can paste without
-    editing it. The route table says which interface carries the machine's
-    network; the wireless ones are named `wl*` by the kernel.
-    """
+    """Wireless interface."""
     try:
         details = host_networks.host_network_details()
     except Exception:  # pragma: no cover - depends on the machine
@@ -158,7 +107,7 @@ def _wireless_interface() -> str:
 
 
 def _run(command: list[str]) -> tuple[int, str]:
-    """Run a command and return its exit status and output."""
+    """Run."""
     try:
         result = subprocess.run(
             command, capture_output=True, text=True, timeout=30
@@ -169,16 +118,7 @@ def _run(command: list[str]) -> tuple[int, str]:
 
 
 def _interface_has_address(iface: str) -> bool:
-    """Whether the interface currently holds an IPv4 address.
-
-    This is the difference between a working connection and the question mark
-    on the wifi icon: the machine is associated with the access point either
-    way, but without an address it has no lease and no route, and nothing
-    works.
-    """
-    # An interface that is not there at all has no address. That is a known
-    # answer, not a question that cannot be answered, and the two have to be
-    # told apart: the first is a fault, the second is not.
+    """Interface has address."""
     if not os.path.isdir(os.path.join("/sys/class/net", iface)):
         return False
     code, out = _run(["ip", "-4", "-o", "addr", "show", "dev", iface])
@@ -188,7 +128,7 @@ def _interface_has_address(iface: str) -> bool:
 
 
 def _active_profile(iface: str) -> str:
-    """The NetworkManager profile the interface is currently using."""
+    """Active profile."""
     code, out = _run(["nmcli", "-t", "-f", "NAME,DEVICE", "con", "show", "--active"])
     if code != 0:
         return ""
@@ -200,21 +140,7 @@ def _active_profile(iface: str) -> str:
 
 
 def _reseat_connection(iface: str) -> tuple[bool, list[str]]:
-    """Ask the machine's own network for a lease again.
-
-    A question mark on the wifi icon is not the same fault as a wrong route,
-    and fixing the route does not always finish the job.
-
-    While Docker's route was in front, the machine's DHCP request went out
-    through the bridge and never reached the router. NetworkManager timed it
-    out, so the machine is associated with the access point and has no
-    address -- which is exactly what the question mark means. Removing the
-    bad route puts the machine's own route back, but the request that failed
-    has to be made again before the machine has an address.
-
-    Bringing the profile down and up again makes NetworkManager repeat the
-    request, and this time it leaves by the machine's own route.
-    """
+    """Reseat connection."""
     notes: list[str] = []
     problems: list[str] = []
     if not iface:
@@ -231,10 +157,6 @@ def _reseat_connection(iface: str) -> tuple[bool, list[str]]:
         time.sleep(1)
         code, out = _run(["nmcli", "con", "up", profile])
         if code != 0:
-            # The profile may not be able to come up by name -- a connection
-            # that was made by hand has no profile of its own. Falling back to
-            # the device is the same thing done the other way round, and it
-            # often works where the profile does not.
             problems.append(f"Could not bring '{profile}' up: {out.strip()}")
             _run(["nmcli", "device", "disconnect", iface])
             time.sleep(1)
@@ -248,11 +170,8 @@ def _reseat_connection(iface: str) -> tuple[bool, list[str]]:
         if code != 0:
             problems.append(f"Could not connect {iface}: {out.strip()}")
 
-    # Give the lease a moment to arrive before reporting.
     for _ in range(10):
         if _interface_has_address(iface):
-            # The address is what matters. A step that failed on the way to
-            # getting it is not reported as a fault once it has arrived.
             return True, notes
         time.sleep(1)
 
@@ -266,12 +185,7 @@ def _reseat_connection(iface: str) -> tuple[bool, list[str]]:
 
 
 def _detach(client, network_name: str) -> list[str]:
-    """Remove the containers attached to a network.
-
-    Docker refuses to delete a network that still has an endpoint attached, so
-    the routers on it have to go first. They are the lab's, and the lab is
-    being taken down because it was taking the machine's network with it.
-    """
+    """Detach."""
     removed: list[str] = []
     try:
         containers = client.containers.list(
@@ -300,8 +214,6 @@ def main(argv: list[str]) -> int:
     iface = _wireless_interface()
 
     if reseat_only:
-        # The route may already be right and the lease still wrong, so this
-        # asks the network for an address again without touching Docker.
         print("\nAsking the machine's own network for an address again...")
         ok, notes = _reseat_connection(iface)
         for note in notes:
@@ -336,9 +248,6 @@ def main(argv: list[str]) -> int:
 
     if not clashes:
         print("\nNo Docker network is using this machine's own network.")
-        # The route can be right while the lease is still wrong: the question
-        # mark means no address, and a DHCP request that failed while the bad
-        # route was in place has to be made again.
         if iface and not _interface_has_address(iface):
             print(f"\nBut {iface} has no address, so the connection is not usable yet.")
             if fix:
@@ -364,8 +273,6 @@ def main(argv: list[str]) -> int:
         if network is None:
             continue
         if not _is_lab_network(network):
-            # Not the lab's. Removing somebody else's network is not this
-            # tool's business.
             kept.append(name)
             continue
         if not fix:
@@ -395,9 +302,6 @@ def main(argv: list[str]) -> int:
         for name in removed:
             print(f"  {name}")
         print("\nThe route those networks added is gone. The machine's own route is back.")
-        # The route being right is half the repair. The other half is the
-        # lease: the DHCP request that failed while the bad route was in
-        # place has to be made again before the machine has an address.
         if iface:
             ok, notes = _reseat_connection(iface)
             for note in notes:

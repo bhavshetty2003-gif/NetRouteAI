@@ -1,23 +1,5 @@
 #!/usr/bin/env python3
-"""
-Test the addressing rules that keep the lab off the machine's own network.
-
-Docker turns every bridge network it creates into a route on the host, and
-that route beats the one a laptop's wifi got from DHCP. So a link that takes
-the subnet the machine is already on does not merely sit next to it -- it
-takes the machine's connection away, and the desktop shows an unidentified
-network: a question mark on the wifi icon.
-
-This script checks that:
-
-  1. the machine's routing table is read and parsed correctly
-  2. a link is never given a network the machine is already using
-  3. a link that was *given* a clashing address is moved, and says so
-  4. allocating a Class A link does not cost a gigabyte of memory
-
-Usage:
-    python test_host_networks.py
-"""
+"""Test the addressing rules that keep the lab off the machine's own network."""
 
 import ipaddress
 import os
@@ -43,7 +25,7 @@ def check(condition: bool, message: str) -> None:
 
 
 def topology(*links: dict) -> dict:
-    """A two-router topology carrying the given links."""
+    """Topology."""
     return {
         "routers": [{"id": "R1", "area": 0}, {"id": "R2", "area": 0}],
         "links": list(links),
@@ -95,7 +77,7 @@ def test_allocation_avoids_the_machine():
     original_details = host_networks.host_network_details
 
     def with_reserved(networks):
-        """Plan as if the machine were on the given networks."""
+        """With reserved."""
 
         def reserved(**kwargs):
             return list(networks)
@@ -117,8 +99,6 @@ def test_allocation_avoids_the_machine():
             f"with nothing in the way the first link takes 192.168.0.0/24 (got {first})",
         )
 
-        # Now pretend the machine is on 192.168.0.0/24 -- the default on most
-        # home routers -- and plan again.
         clash = ipaddress.ip_network("192.168.0.0/24")
         with_reserved([clash])
         plan = resolve_plan(topology({"id": "l1", "source": "R1", "target": "R2"}))
@@ -175,8 +155,6 @@ def test_allocation_avoids_the_machine():
                 }
             )
         )
-        # Force the plan back onto the clashing network and check the guard
-        # that runs just before anything is created.
         plan["links"][0]["subnet"] = "192.168.0.0/24"
         try:
             lab_deploy._check_plan_against_host(plan, [clash])
@@ -228,17 +206,12 @@ def test_bridge_pools():
     print("\n== the pools Docker is given ==")
     from lab_deploy import _bridge_network
 
-    # A Class C link keeps its whole /24: that is the mask the routers are
-    # given, and the canvas shows it.
     pool = _bridge_network("192.168.3.0/24", ["192.168.3.2", "192.168.3.3"])
     check(str(pool) == "192.168.3.0/24", f"a Class C pool is the /24 (got {pool})")
 
-    # A Class A link is given a /29, not the whole /8 -- otherwise the bridge
-    # would claim every address in 10/8.
     pool = _bridge_network("10.0.0.0/8", ["10.0.0.2", "10.0.0.3"])
     check(str(pool) == "10.0.0.0/29", f"a Class A pool is a /29 (got {pool})")
 
-    # An endpoint typed far from the gateway still has to fit in the pool.
     pool = _bridge_network("192.168.0.0/24", ["192.168.0.50", "192.168.0.51"])
     check(
         ipaddress.ip_address("192.168.0.50") in pool,
@@ -246,22 +219,6 @@ def test_bridge_pools():
     )
 
 
-# The networks a laptop is actually on when it runs this, and the class of
-# link that would collide with each one.
-#
-#   an Android hotspot            192.168.43.0/24   (Class C)
-#   an iPhone hotspot             172.20.10.0/28    (Class B)
-#   a home router, most of them   192.168.0.0/24    (Class C)
-#   a home router, the rest       192.168.1.0/24    (Class C)
-#
-# The iPhone one is the interesting case: it is a /28 inside 172.20.0.0/16,
-# which is one of the lab's own Class B candidates, and it is *not* one of
-# the lab's own subnets -- it is a range inside one. So the allocator has to
-# notice the overlap rather than compare addresses.
-#
-# The third column reserves the candidates that come *before* the colliding
-# one, so the allocator is forced to walk as far as the collision instead of
-# stopping at the first free candidate.
 MACHINES = (
     ("an Android hotspot", "192.168.43.0/24", "C", ()),
     (
@@ -311,19 +268,11 @@ def test_real_machines():
                 link["subnet"], [link["source_ip"], link["target_ip"]]
             )
 
-            # The pool is the invariant, not the subnet. Docker is given the
-            # pool, and the pool is what becomes a route on the host -- so the
-            # pool is what has to keep off the machine's network. A Class A
-            # link's own subnet is a whole /8 and a Class B link's is a whole
-            # /16, so those legitimately contain networks the machine is on;
-            # what matters is that the /29 Docker is actually given does not.
             check(
                 not pool.overlaps(clash),
                 f"{label}: the lab's pool {pool} keeps off {clash}",
             )
 
-            # And the addresses the routers are given must be inside that
-            # pool, or the route would not cover them.
             check(
                 all(
                     ipaddress.ip_address(address) in pool
@@ -338,9 +287,6 @@ def test_real_machines():
 
 def test_fallback_lans():
     print("\n== when the machine's own table cannot be read ==")
-    # The LANs almost every network is on, used when the routing table cannot
-    # be read at all. Guessing wrong costs the lab a subnet; not guessing
-    # costs the machine its wifi.
     for network in host_networks._FALLBACK_LANS:
         check(
             any(ipaddress.ip_network(network).overlaps(ipaddress.ip_network(other))
@@ -361,13 +307,7 @@ def test_fallback_lans():
 
 def test_doctor():
     print("\n== the doctor that repairs a machine that is already broken ==")
-    # The doctor's second job: the lease. A question mark on the wifi icon
-    # means the machine is associated with the access point and has no
-    # address, because the DHCP request that failed while the bad route was
-    # in place has to be made again. The doctor has to be able to tell those
-    # two states apart, or it will claim a machine is fine when it is not.
 
-    # An interface that holds an address is a working connection.
     iface = lab_doctor._wireless_interface()
     if not iface:
         print("  skip  no wireless interface on this machine")
@@ -377,17 +317,11 @@ def test_doctor():
         f"the live interface {iface} reports whether it holds an address",
     )
 
-    # An interface that does not exist has no address, and must not be
-    # mistaken for one that does.
     check(
         not lab_doctor._interface_has_address("nonexistent0"),
         "an interface that is not there does not claim to hold an address",
     )
 
-    # The doctor's own network test must find the lab's networks and leave
-    # everybody else's alone. The app stack is a different compose project,
-    # and a name match on "netrouteai" would take the network the running UI
-    # depends on with it.
     check(
         not lab_doctor._is_lab_network(_FakeNetwork("netrouteai-app_default", "netrouteai-app")),
         "the application stack's network is not the lab's",
@@ -407,7 +341,7 @@ def test_doctor():
 
 
 class _FakeNetwork:
-    """Just enough of a Docker network for the doctor's name tests."""
+    """Fake network."""
 
     def __init__(self, name: str, project: str) -> None:
         self.name = name

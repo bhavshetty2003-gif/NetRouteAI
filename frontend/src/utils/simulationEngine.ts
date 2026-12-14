@@ -12,9 +12,10 @@ export function createPacket(
   sourceId: string,
   targetId: string,
   devices: NetworkDevice[],
-  cables: NetworkCable[]
+  cables: NetworkCable[],
+  preferredPath?: string[]
 ): Packet | null {
-  const route = discoverRoute(sourceId, targetId, devices, cables);
+  const route = discoverRoute(sourceId, targetId, devices, cables, preferredPath);
   if (!route.success) return null;
 
   packetCounter++;
@@ -53,7 +54,6 @@ export function advancePacket(
 
   const currentCableId = getCableIdForHop(packet.route, packet.currentHop, cables);
   if (!currentCableId) {
-    // Reached destination
     const completedPacket: Packet = {
       ...packet,
       status: 'success',
@@ -76,8 +76,6 @@ export function advancePacket(
     return { packet, cableUpdates };
   }
 
-  // A link set to down really breaks the drawn path. That is a fact about the
-  // canvas and can be acted on.
   if (cable.status === 'down') {
     const droppedPacket: Packet = {
       ...packet,
@@ -98,19 +96,16 @@ export function advancePacket(
     return { packet: droppedPacket, cableUpdates };
   }
 
-  // Calculate hop duration based on cable delay
   const baseDelay = cable.delay ?? 10;
   const currentPackets = cable.currentPackets ?? 0;
   const congestionDelay = currentPackets * 5;
   const actualDelay = baseDelay + congestionDelay;
-  const hopDuration = actualDelay * 10; // animation duration in ms
+  const hopDuration = actualDelay * 10;
 
-  // Advance progress
-  const progressIncrement = 16 / hopDuration; // ~60fps
+  const progressIncrement = 16 / hopDuration;
   const newProgress = packet.progress + progressIncrement;
 
   if (newProgress >= 1) {
-    // Move to next hop
     const nextHop = packet.currentHop + 1;
     const isComplete = nextHop >= packet.route.length - 1;
 
@@ -133,7 +128,6 @@ export function advancePacket(
       return { packet: completedPacket, cableUpdates };
     }
 
-    // Decrement current cable count
     cableUpdates.set(currentCableId, -1);
 
     const advancedPacket: Packet = {
@@ -155,7 +149,6 @@ export function advancePacket(
     return { packet: advancedPacket, cableUpdates };
   }
 
-  // Still on same hop — increment cable congestion
   cableUpdates.set(currentCableId, 1);
 
   const updatedPacket: Packet = {

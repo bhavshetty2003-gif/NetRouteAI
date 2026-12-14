@@ -29,7 +29,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id="app-sidebar"
       className="w-56 lg:w-60 bg-panel border-r border-line/90 flex flex-col justify-between select-none shrink-0 z-30"
     >
-      {/* Navigation List */}
       <div className="p-3 space-y-1 overflow-y-auto">
         <div className="px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-ink-muted">
           Navigation
@@ -68,19 +67,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </div>
 
-      {/* Bottom Status & Logout */}
       <div className="p-3 border-t border-line/80 space-y-2 bg-panel/40">
-        {/* A status widget used to sit here: a green pulsing dot, the words
-            "Engine Online", and "0.4ms Latency". The latency was a string
-            literal, so it reported a measurement that was never taken, and
-            "Engine Online" claimed a running engine without checking one.
-            Showing the *real* lab state instead is not an option here: the lab
-            is one shared lab, so its device count would tell every visitor
-            whose network was deployed last -- the same leak the landing page
-            was rebuilt to avoid. Until there is a per-user fact to show, the
-            widget is gone rather than made-up. */}
 
-        {/* Logout Button */}
         <button
           id="sidebar-logout-btn"
           onClick={onLogout}

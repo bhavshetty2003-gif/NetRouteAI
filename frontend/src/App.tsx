@@ -1,7 +1,3 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Brain, X, XCircle } from 'lucide-react';
@@ -25,7 +21,7 @@ import {
   createSwitchInterfaces,
   createPCInterfaces,
 } from './utils/presetTopologies';
-import { discoverRoute } from './utils/networkRouting';
+import { discoverRoute, type RouteDiscoveryResult } from './utils/networkRouting';
 import {
   uploadTopology,
   getAiRouteRecommendation,
@@ -33,12 +29,18 @@ import {
   getDeployState,
   previewAddresses,
   teardownDeployedLab,
+  ROUTING_METHOD_LABELS,
   type AddressClass,
   type AiRouteRecommendation,
   type DeployResult,
   type DeployState,
   type DeployTopologyPayload,
 } from './utils/api';
+import {
+  clearMeasuredForwarding,
+  getMeasuredForwarding,
+  type MeasuredForwarding,
+} from './utils/forwardingStore';
 import { createPacket, advancePacket } from './utils/simulationEngine';
 import { LiveMetricsPanel } from './components/LiveMetricsPanel';
 import { LabDeployBar } from './components/LabDeployBar';
@@ -66,25 +68,26 @@ import { AnalyticsView } from './components/views/AnalyticsView';
 import { SettingsModal } from './components/views/SettingsModal';
 import { clearTopology, loadTopology, saveTopology } from './utils/topologyStore';
 
-/* A signed-in account's canvas lives under its own storage key, and a fresh
- * sign-in starts from a blank workspace rather than a seeded R1/R2 pair. See
- * utils/topologyStore.ts for why the key is per account. */
 
-/** Presets offered in the toolbar. */
 type PresetName = 'star' | 'mesh' | 'tree' | 'bus' | 'ring';
 
+function describeRouteBasis(
+  basis: RouteDiscoveryResult['basis'],
+  measured: MeasuredForwarding | null
+): string {
+  if (basis === 'measured') {
+    return measured?.method
+      ? `the lab-measured ${ROUTING_METHOD_LABELS[measured.method]} path`
+      : 'the path the lab measured (it matches neither candidate exactly)';
+  }
+  return measured
+    ? 'a shortest-hop preview (the measured path no longer maps onto this canvas)'
+    : 'a shortest-hop preview of the canvas, not a lab measurement';
+}
+
 export default function App() {
-  // Navigation - defaults to comprehensive Home landing page
   const [activeTab, setActiveTab] = useState<ActiveNavTab>('home');
 
-  /* ------------------------------------------------------------------ *
-   * Session
-   *
-   * `authResolved` is separate from `user` on purpose. Until /api/auth/me has
-   * answered, `user === null` means "we do not know yet", not "signed out" --
-   * rendering the sign-in screen immediately would flash it at someone who
-   * already has a valid session on every page load.
-   * ------------------------------------------------------------------ */
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
@@ -96,9 +99,6 @@ export default function App() {
         if (!cancelled) setUser(found);
       })
       .catch(() => {
-        // The server is unreachable. `user` stays null and the app falls
-        // through to the sign-in screen, which reports the connection problem
-        // itself when the user tries to submit.
         if (!cancelled) setUser(null);
       })
       .finally(() => {
@@ -121,29 +121,18 @@ export default function App() {
     });
   }, []);
 
-  /* Topology starts empty and is filled in once the account is known.
-   *
-   * It cannot be read in a useState initialiser any more: the stored canvas is
-   * keyed by account id, and the account is not known until /api/auth/me has
-   * answered. Seeding `getDefaultTopology()` here was the other half of the
-   * problem -- a first-time visitor was handed someone else's R1/R2 pair. */
   const [devices, setDevices] = useState<NetworkDevice[]>([]);
   const [cables, setCables] = useState<NetworkCable[]>([]);
 
-  // Selection
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [selectedDeviceIds, setSelectedDeviceIds] = useState<string[]>([]);
   const [selectedCableId, setSelectedCableId] = useState<string | null>(null);
 
-  /* Annotations start empty too. The old default drew a "Corporate Core LAN
-   * (VLAN 10)" zone and a label over whatever happened to be on the canvas,
-   * which on a blank workspace described a network that did not exist. */
   const [annotations, setAnnotations] = useState<AnnotationItem[]>([]);
 
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const [selectedAnnotationIds, setSelectedAnnotationIds] = useState<string[]>([]);
 
-  // Drawing Palette & Marquee selection states
   const [isDrawingPaletteOpen, setIsDrawingPaletteOpen] = useState<boolean>(false);
   const [activeDrawingTool, setActiveDrawingTool] = useState<DrawingTool>('select');
   const [drawingSettings, setDrawingSettings] = useState<DrawingPaletteSettings>(DEFAULT_DRAWING_SETTINGS);
@@ -157,26 +146,19 @@ export default function App() {
   ]);
   const [isMarqueeMode, setIsMarqueeMode] = useState<boolean>(false);
 
-  // Connect Mode State
   const [isConnectMode, setIsConnectMode] = useState<boolean>(false);
   const [connectSourceDevice, setConnectSourceDevice] = useState<NetworkDevice | null>(null);
   const [connectSourceInterface, setConnectSourceInterface] = useState<NetworkInterface | null>(null);
 
-  // Interface Selection Modal State
   const [interfaceModalOpen, setInterfaceModalOpen] = useState<boolean>(false);
   const [interfaceModalTargetDevice, setInterfaceModalTargetDevice] = useState<NetworkDevice | null>(null);
   const [interfaceModalStep, setInterfaceModalStep] = useState<'source' | 'target'>('source');
 
-  // Cisco CLI Modal State
   const [cliModalOpen, setCliModalOpen] = useState<boolean>(false);
   const [cliTargetDevice, setCliTargetDevice] = useState<NetworkDevice | null>(null);
 
-  // Packet Simulator Modal State
   const [packetSimModalOpen, setPacketSimModalOpen] = useState<boolean>(false);
 
-  // AI Route Recommendation state. The pair travels with the result so the
-  // banner can say which source/destination it describes instead of showing a
-  // route with no pair next to it.
   const [aiRouteResult, setAiRouteResult] = useState<AiRouteRecommendation | null>(null);
   const [aiRoutePair, setAiRoutePair] = useState<{ source: string; destination: string } | null>(
     null
@@ -184,20 +166,15 @@ export default function App() {
   const [isAiAnalyzing, setIsAiAnalyzing] = useState<boolean>(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
-  // Settings Modal State
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
 
-  // Lab deploy state — the drawn topology becomes the lab that gets measured
   const [, setPlan] = useState<DeployResult | null>(null);
   const [deployState, setDeployState] = useState<DeployState | null>(null);
   const [isPlanning, setIsPlanning] = useState<boolean>(false);
   const [isDeploying, setIsDeploying] = useState<boolean>(false);
   const [labMessage, setLabMessage] = useState<{ kind: 'ok' | 'bad'; text: string } | null>(null);
-  /** Why the canvas could not be written to this browser's storage, when it
-   *  could not. Shown in the designer so a failed save is never silent. */
   const [storageError, setStorageError] = useState<string | null>(null);
 
-  // Packet Simulation State (legacy single-packet, kept for compatibility)
   const [simulationState, setSimulationState] = useState<PacketSimulationState>({
     active: false,
     sourceId: null,
@@ -210,17 +187,7 @@ export default function App() {
     logs: [],
   });
 
-  // Multi-packet simulation state
   const [packets, setPackets] = useState<Packet[]>([]);
-  /** The same packets, held in a ref.
-   *
-   *  The tick loop has to read the current set and then write back *both* the
-   *  packets and the cable counters. Doing that with two state updaters means
-   *  calling one from inside the other, and React runs an updater during the
-   *  render phase -- so `setCables` called from inside `setPackets`'s updater
-   *  updated state while rendering, which React warns about and which can
-   *  drop the update. A ref gives the loop a consistent snapshot to work
-   *  from, and every write goes through one place. */
   const packetsRef = useRef<Packet[]>([]);
   const [packetGeneratorConfig, setPacketGeneratorConfig] = useState<PacketGeneratorConfig>({
     packetCount: 100,
@@ -232,24 +199,9 @@ export default function App() {
   const packetGenIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const packetTickRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Reference to abort animation if re-triggered
   const animFrameRef = useRef<number | null>(null);
   const animTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  /* ------------------------------------------------------------------ *
-   * Loading and saving the canvas for the signed-in account
-   *
-   * Loading is keyed on the account id, so signing in as somebody else
-   * swaps the canvas rather than leaving the previous person's network on
-   * screen -- and signing out blanks it, so the next account to sign in on a
-   * shared browser starts from nothing.
-   *
-   * `hydratedFor` exists because the save effect below must not fire before
-   * the load has landed. Both run on the same commit, and the save effect
-   * closes over the *initial* empty state; without this guard it would
-   * overwrite the stored canvas with a blank one on every sign-in, and the
-   * "your last topology came back" behaviour would never work at all.
-   * ------------------------------------------------------------------ */
   const userId = user?.id ?? null;
   const [hydratedFor, setHydratedFor] = useState<number | null>(null);
 
@@ -278,21 +230,16 @@ export default function App() {
     setHydratedFor(userId);
   }, [userId]);
 
-  /* Persist automatically. This is what makes "the topology I last drew" come
-   * back, and it deliberately records an *empty* canvas too: clearing the
-   * workspace and signing out must produce a blank canvas on the way back in,
-   * not a resurrection of what was deleted.
-   *
-   * A save that fails is reported. Storage can be blocked or full, and a
-   * canvas that was not written looks exactly like one that was until the
-   * next sign-in -- which is far too late to say "your work is gone". */
   useEffect(() => {
     if (userId === null || hydratedFor !== userId) return;
     const result = saveTopology(userId, { devices, cables, annotations });
     if (!result.ok) setStorageError(result.error ?? 'The canvas could not be saved.');
   }, [userId, hydratedFor, devices, cables, annotations]);
 
-  // Multi-packet tick loop — advances all active packets
+  useEffect(() => {
+    clearMeasuredForwarding();
+  }, [userId]);
+
   useEffect(() => {
     const tick = () => {
       const current = packetsRef.current;
@@ -306,7 +253,6 @@ export default function App() {
           });
           return advanced;
         });
-        // Apply congestion updates to cables
         if (cableUpdates.size > 0) {
           setCables((prevCables) =>
             prevCables.map((c) => {
@@ -328,11 +274,8 @@ export default function App() {
     };
   }, [cables, devices]);
 
-  // Packet generator handlers
   const handleStartPacketGenerator = (config: PacketGeneratorConfig) => {
     setPacketGeneratorConfig(config);
-    // The banner must describe the pair these packets are actually sent
-    // between, not whichever pair the canvas selection last sent.
     void refreshAiRoute(config.sourceId, config.destinationId);
     let sent = 0;
     const sendPacket = () => {
@@ -340,10 +283,14 @@ export default function App() {
         setPacketGeneratorConfig((prev) => ({ ...prev, running: false }));
         return;
       }
-      const packet = createPacket(config.sourceId, config.destinationId, devices, cables);
+      const packet = createPacket(
+        config.sourceId,
+        config.destinationId,
+        devices,
+        cables,
+        getMeasuredForwarding(config.sourceId, config.destinationId)?.path
+      );
       if (packet) {
-        // The ref is the loop's snapshot, so a packet added here has to be in
-        // the ref too or the next tick would overwrite it.
         const next = [...packetsRef.current, packet];
         packetsRef.current = next;
         setPackets(next);
@@ -359,7 +306,6 @@ export default function App() {
     setPacketGeneratorConfig((prev) => ({ ...prev, running: false }));
   };
 
-  // Clean up animation on unmount
   useEffect(() => {
     return () => {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
@@ -367,9 +313,6 @@ export default function App() {
     };
   }, []);
 
-  /* The canvas is already written on every change (see the effect above), so
-   * these two buttons are explicit re-writes rather than the only save. They
-   * stay because "where is my work kept" should have a visible answer. */
   const handleSaveTopology = () => {
     const result = saveTopology(userId, { devices, cables, annotations });
     if (result.ok) {
@@ -397,23 +340,6 @@ export default function App() {
     alert('Topology & annotations restored for this account.');
   };
 
-  /* Fetch the AI route for one exact source/destination pair.
-   *
-   * The recommendation endpoint ranks the paths in whichever topology it was
-   * last sent, so the canvas is uploaded immediately before every query. The
-   * route shown is then the route for the pair being asked about on the canvas
-   * as drawn, not for the pair that happened to be selected when the topology
-   * was first sent.
-   *
-   * The canvas selection used to fix a single pair before the topology was
-   * sent; the banner kept showing that one route while packets were sent
-   * between other devices, which is the mismatch being fixed here. Any packet
-   * a user actually sends now drives the banner.
-   *
-   * `aiRunRef` is a monotonic run counter: the canvas, the selection and the
-   * packet simulator can each trigger a query, and without it a slow earlier
-   * response could land last and overwrite the route for the current pair with
-   * one for a pair the user has already moved on from. */
   const aiRunRef = useRef(0);
   const refreshAiRoute = useCallback(
     async (source: string, destination: string) => {
@@ -422,8 +348,6 @@ export default function App() {
       const run = ++aiRunRef.current;
       setIsAiAnalyzing(true);
       setAiError(null);
-      // Clear before the new answer lands: leaving the previous pair's route on
-      // screen is exactly the wrong-pair banner this replaces.
       setAiRouteResult(null);
       setAiRoutePair(null);
 
@@ -451,7 +375,7 @@ export default function App() {
 
         const { topology_id } = await uploadTopology(backendTopology);
         const result = await getAiRouteRecommendation(topology_id, source, destination);
-        if (run !== aiRunRef.current) return; // a newer query superseded this one
+        if (run !== aiRunRef.current) return;
         setAiRouteResult(result);
         setAiRoutePair({ source, destination });
       } catch (e: any) {
@@ -465,21 +389,21 @@ export default function App() {
     [devices, cables]
   );
 
-  // Compute which cable IDs are on the AI-recommended path (for green highlighting)
+  const measuredForPair = aiRoutePair
+    ? getMeasuredForwarding(aiRoutePair.source, aiRoutePair.destination)
+    : null;
+  const highlightedPath = measuredForPair?.path ?? aiRouteResult?.best_route ?? [];
+
   const aiPathCableIds = new Set<string>();
-  if (aiRouteResult?.best_route) {
-    const route = aiRouteResult.best_route;
-    for (let i = 0; i < route.length - 1; i++) {
-      const cable = cables.find(
-        (c) =>
-          (c.fromDeviceId === route[i] && c.toDeviceId === route[i + 1]) ||
-          (c.fromDeviceId === route[i + 1] && c.toDeviceId === route[i])
-      );
-      if (cable) aiPathCableIds.add(cable.id);
-    }
+  for (let i = 0; i < highlightedPath.length - 1; i++) {
+    const cable = cables.find(
+      (c) =>
+        (c.fromDeviceId === highlightedPath[i] && c.toDeviceId === highlightedPath[i + 1]) ||
+        (c.fromDeviceId === highlightedPath[i + 1] && c.toDeviceId === highlightedPath[i])
+    );
+    if (cable) aiPathCableIds.add(cable.id);
   }
 
-  // Preset Selection
   const handleSelectPreset = (preset: PresetName) => {
     let newTop: { devices: NetworkDevice[]; cables: NetworkCable[] };
     switch (preset) {
@@ -509,16 +433,12 @@ export default function App() {
     setIsConnectMode(false);
     setConnectSourceDevice(null);
     setConnectSourceInterface(null);
-    // A different topology means the lab is now out of step with the canvas.
-    // Saying so is the honest state; silently leaving a stale "running" label
-    // would have the analytics page describe a network nobody can see.
     setLabMessage({
       kind: 'ok',
       text: 'Loaded a new topology. Build the lab from this canvas to measure it.',
     });
   };
 
-  // Clear Canvas
   const handleResetCanvas = () => {
     if (confirm('Clear all devices and cables from the workspace?')) {
       setDevices([]);
@@ -528,7 +448,6 @@ export default function App() {
     }
   };
 
-  // Add Device from Palette or click
   const handleAddDevice = (type: DeviceType, atX?: number, atY?: number) => {
     let prefix = 'PC';
     let defaultModel = 'Generic Workstation';
@@ -549,10 +468,6 @@ export default function App() {
       defaultInterfaces = createPCInterfaces();
     }
 
-    // First unused number for this prefix, not the count of devices:
-    // deleting R2 of R1..R4 and adding a router used to mint a second "R3",
-    // and a canvas holding two devices with one id cannot be planned -- the
-    // backend refuses it, which is how one bad id left the whole lab stale.
     const usedIds = new Set(devices.map((d) => d.id.toUpperCase()));
     let seq = 1;
     while (usedIds.has(`${prefix}${seq}`)) seq += 1;
@@ -567,14 +482,6 @@ export default function App() {
       x,
       y,
       status: 'running',
-      // A device that has not been linked has no address. It used to be given
-      // one here -- 192.168.1.10 for a PC, 192.168.N.1 for a router, with
-      // 192.168.1.1 as its gateway -- and the canvas printed that address
-      // under the device as if it were allocated. It never was: the backend
-      // allocates the addresses when a link is drawn, and the plan is adopted
-      // onto the canvas, so an invented address here could disagree with the
-      // one the routers really hold. Empty means "not assigned yet", and the
-      // plan fills it in.
       ipAddress: '',
       subnetMask: '',
       gateway: '',
@@ -596,7 +503,6 @@ export default function App() {
     setSelectedCableId(null);
   };
 
-  // Add Port / Interface to Router or Switch
   const handleAddInterface = (device: NetworkDevice) => {
     let newIface: NetworkInterface;
     if (device.type === 'router') {
@@ -633,12 +539,10 @@ export default function App() {
     setDevices((prev) => prev.map((d) => (d.id === device.id ? updated : d)));
   };
 
-  // Move Device on Canvas
   const handleMoveDevice = (deviceId: string, x: number, y: number) => {
     setDevices((prev) => prev.map((d) => (d.id === deviceId ? { ...d, x, y } : d)));
   };
 
-  // Move Multiple Devices Simultaneously
   const handleMoveMultipleDevices = (moves: { id: string; x: number; y: number }[]) => {
     const moveMap = new Map<string, { x: number; y: number }>();
     moves.forEach((m) => moveMap.set(m.id, { x: m.x, y: m.y }));
@@ -650,7 +554,6 @@ export default function App() {
     );
   };
 
-  // Select Multiple Devices (from Marquee drag or Shift+click)
   const handleSelectMultipleDevices = (deviceIds: string[]) => {
     setSelectedDeviceIds(deviceIds);
     setSelectedDeviceId(deviceIds.length > 0 ? deviceIds[0] : null);
@@ -659,7 +562,6 @@ export default function App() {
     setSelectedAnnotationIds([]);
   };
 
-  // Select All Devices on Canvas
   const handleSelectAllDevices = () => {
     const allIds = devices.map((d) => d.id);
     setSelectedDeviceIds(allIds);
@@ -669,34 +571,21 @@ export default function App() {
     setSelectedAnnotationIds([]);
   };
 
-  // Update Cable Control Point (curve handle)
   const handleUpdateCableControlPoint = (cableId: string, controlPoint: { x: number; y: number } | null) => {
     setCables((prev) => prev.map((c) => (c.id === cableId ? { ...c, controlPoint } : c)));
   };
 
-  // Update Cable Properties (cost, bandwidth, latency, loss)
   const handleUpdateCable = (updatedCable: NetworkCable) => {
     setCables((prev) =>
       prev.map((c) => (c.id === updatedCable.id ? updatedCable : c))
     );
   };
 
-  // Update Device Properties
   const handleUpdateDevice = (updated: NetworkDevice) => {
     setDevices((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
   };
 
-  /* ------------------------------------------------------------------ */
-  /* Building the lab from the drawn topology                           */
-  /* ------------------------------------------------------------------ */
 
-  /**
-   * The canvas is the source of truth. Addresses already held on a link are
-   * sent verbatim so an existing link keeps its IP across edits, and a link
-   * with no address yet is left blank for the backend to allocate. Costs and
-   * areas come from the same place, which is what makes the lab match what the
-   * user drew rather than a fixed reference topology.
-   */
   const buildDeployPayload = useCallback((): DeployTopologyPayload => {
     const routerIds = new Set(devices.filter((d) => d.type === 'router').map((d) => d.id.toUpperCase()));
     const areaById = new Map(
@@ -718,8 +607,6 @@ export default function App() {
           source: c.fromDeviceId,
           target: c.toDeviceId,
           cost: c.cost ?? 10,
-          // A link with no area of its own inherits its source router's, so
-          // setting an area on a router covers the links it starts.
           area: c.ospfArea ?? areaById.get(c.fromDeviceId.toUpperCase()) ?? 0,
           address_class: (c.addressClass as AddressClass) || 'C',
           source_ip: c.sourceIp,
@@ -729,17 +616,6 @@ export default function App() {
     };
   }, [devices, cables]);
 
-  /**
-   * Write the backend's plan onto the canvas. The lab is configured from
-   * exactly this plan, so adopting it is what guarantees the designer and the
-   * routers show the same IP rather than two independently-derived ones.
-   *
-   * A port's address is a copy of the address its own link was given, so the
-   * two ends of a link cannot disagree, and no port can show an address the
-   * routers do not hold. A port whose link the plan does not carry -- a
-   * router-to-switch LAN, say -- holds no address at all rather than an
-   * invented one.
-   */
   const adoptPlan = useCallback((result: DeployResult, drawn: NetworkCable[]) => {
     setPlan(result);
     const byId = new Map(result.links.map((l) => [l.id, l] as const));
@@ -747,8 +623,6 @@ export default function App() {
       prev.map((c) => {
         const allocated = byId.get(c.id);
         if (!allocated) {
-          // Its link is gone from the plan, so its address is released and the
-          // canvas stops claiming to hold it.
           const { subnet, subnetMask, sourceIp, targetIp, ...rest } = c;
           return rest as NetworkCable;
         }
@@ -768,7 +642,6 @@ export default function App() {
       prev.map((d) => {
         const deployed = routerIp.get(d.id.toUpperCase());
 
-        /** The address this port's link carries at its end, or null. */
         const portAddress = (portId: string): { ip: string; mask: string } | null => {
           const cable = drawn.find(
             (c) =>
@@ -792,8 +665,6 @@ export default function App() {
               (l) => l.source === deployed?.id || l.target === deployed?.id
             )?.mask || d.subnetMask,
           interfaces: d.interfaces.map((i) => {
-            // A port with no link holds no address. An address belonged to the
-            // link, so a port that was unlinked gives it back.
             if (!i.connectedTo) {
               return i.ipAddress === 'unassigned' || i.ipAddress === ''
                 ? i
@@ -801,9 +672,6 @@ export default function App() {
             }
             const address = portAddress(i.id);
             if (address) return { ...i, ipAddress: address.ip, subnetMask: address.mask };
-            // The plan dropped this link: the port it used to hold an address
-            // for gives it back. A port whose link was never planned keeps
-            // whatever the designer put there.
             const cable = drawn.find((c) => c.id === i.connectedTo!.cableId);
             const hadAddress = cable ? Boolean(cable.sourceIp || cable.targetIp) : false;
             return hadAddress
@@ -815,8 +683,6 @@ export default function App() {
     );
   }, []);
 
-  // Allocate addresses without starting anything, so a link shows a real IP as
-  // soon as it is drawn rather than after a two-minute deploy.
   const handlePlanAddresses = useCallback(async () => {
     setIsPlanning(true);
     setLabMessage(null);
@@ -836,10 +702,6 @@ export default function App() {
     }
   }, [buildDeployPayload, adoptPlan, cables]);
 
-  // The links the lab is actually built from: two routers. A link to a switch
-  // or a PC is a LAN segment the backend never creates, so it is never given an
-  // address -- and counting it here kept the planner awake forever, because a
-  // link that can never be addressed never leaves the "unaddressed" set.
   const deployableLinkIds = useMemo(() => {
     const routerIds = new Set(
       devices.filter((d) => d.type === 'router').map((d) => d.id.toUpperCase())
@@ -855,9 +717,6 @@ export default function App() {
     );
   }, [devices, cables]);
 
-  // The set of drawn links that have no address yet. This is the trigger for
-  // the automatic plan below: a newly drawn link is in here, and so is a link
-  // whose class or area the user just changed, and nothing else is.
   const unaddressedKey = useMemo(
     () =>
       cables
@@ -870,34 +729,11 @@ export default function App() {
         .join(','),
     [cables, deployableLinkIds]
   );
-  // Every device id, sorted. The plan is about devices as well as links: a
-  // duplicate or orphan router is exactly the sort of thing that made the
-  // backend refuse once, and with a link-only key the refusal was permanent
-  // -- nothing ever changed the key, so no further attempt was made. Removing
-  // the offending router now changes this key and the plan re-fires.
   const deviceKey = useMemo(() => devices.map((d) => d.id).sort().join(','), [devices]);
   const planKey = unaddressedKey ? `${unaddressedKey}|${deviceKey}` : '';
-  // The key we last asked the backend about. Guarding on this rather than on
-  // `isPlanning` alone is what stops a refusal from retrying forever: if the
-  // backend cannot allocate, the key is unchanged and nothing re-fires.
   const plannedKeyRef = useRef<string>('');
-  // Monotonic run id for the automatic plan. See the effect below for why
-  // this is a sequence number and not a cancellation flag.
   const planRunRef = useRef(0);
 
-  // Ask for addresses the moment a link exists, rather than waiting for the
-  // "Plan addresses" button. A link that has been drawn and shows no IP reads
-  // as unfinished, and worse, the IP the user eventually sees has to be the one
-  // the routers get -- which is only guaranteed if the canvas is showing the
-  // backend's own allocation before a deploy is possible.
-  //
-  // The answer is applied by run number, not by a "was I cancelled?" flag.
-  // This effect sets `isPlanning`, and `isPlanning` is one of its own
-  // dependencies, so the effect re-runs while the request is still in flight:
-  // a cleanup that cancelled the request would cancel the plan it had just
-  // asked for, leaving the canvas without addresses and the planner switched
-  // off for good. A newer request simply wins, and the older one drops its
-  // answer instead of writing a stale one.
   useEffect(() => {
     if (!planKey || planKey === plannedKeyRef.current || isPlanning) return;
     plannedKeyRef.current = planKey;
@@ -912,9 +748,6 @@ export default function App() {
         setLabMessage(
           result.notes?.length ? { kind: 'ok', text: result.notes.join(' ') } : null
         );
-        // The guard is cleared only when the plan covered every link that was
-        // asked about. If it did not, the guard stays where it is, which is
-        // what stops the planner from asking the same question for ever.
         plannedKeyRef.current =
           result.links.length === payload.links.length ? '' : planKey;
       } catch (err) {
@@ -938,11 +771,6 @@ export default function App() {
     try {
       const result = await deployLab(buildDeployPayload());
       adoptPlan(result, cables);
-      // The deploy does not return until OSPF has finished learning the
-      // topology, so the lab it hands over is one the Analytics page can
-      // measure. When the wait ran out before the tables settled, that is
-      // said plainly rather than left to be discovered as an unreachable
-      // pair later.
       const convergence = result.convergence;
       const convergenceNote = !convergence
         ? ''
@@ -964,6 +792,7 @@ export default function App() {
         plan: { routers: result.routers, links: result.links, areas: result.areas },
         interfaces: result.interfaces,
       });
+      clearMeasuredForwarding();
     } catch (err) {
       setLabMessage({ kind: 'bad', text: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -981,6 +810,7 @@ export default function App() {
         text: result.removed ? 'Lab removed.' : `Nothing to remove. ${result.detail}`,
       });
       setDeployState({ source: null, running: false, plan: null, interfaces: null });
+      clearMeasuredForwarding();
     } catch (err) {
       setLabMessage({ kind: 'bad', text: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -988,8 +818,6 @@ export default function App() {
     }
   }, []);
 
-  // Adopt whatever plan the running lab was actually built from, so a page
-  // reload shows the addresses the routers hold rather than the defaults.
   useEffect(() => {
     let cancelled = false;
     getDeployState()
@@ -1001,16 +829,12 @@ export default function App() {
         }
       })
       .catch(() => {
-        /* no lab deployed yet */
       });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // Whether the lab is the drawn topology or the fixed fallback. Analytics and
-  // live metrics describe a different network when it is the fallback, and the
-  // UI has to say so rather than quietly reporting the wrong routers' numbers.
   const labMatchesCanvas = useMemo(() => {
     if (!deployState) return true;
     if (!deployState.plan) return true;
@@ -1020,7 +844,6 @@ export default function App() {
     return onCanvas.every((id) => planned.has(id));
   }, [deployState, devices]);
 
-  /** Addresses and areas the running lab reports for a router. */
   const deployedRouter = useCallback(
     (deviceId: string) => {
       if (!deployState?.plan || deployState.source !== 'designer') return null;
@@ -1034,15 +857,10 @@ export default function App() {
     [deployState]
   );
 
-  // Delete Device
   const handleDeleteDevice = (deviceId: string) => {
-    // Removing the device also removes its links, and a link holds its address,
-    // so the address goes back into circulation for whatever is drawn next.
     setCables((prev) =>
       prev.filter((c) => c.fromDeviceId !== deviceId && c.toDeviceId !== deviceId)
     );
-    // Unlink any peer interfaces. A port whose link is gone gives its address
-    // back, because the address belonged to the link and not to the port.
     setDevices((prev) =>
       prev
         .filter((d) => d.id !== deviceId)
@@ -1061,13 +879,10 @@ export default function App() {
     setSelectedDeviceIds((prev) => prev.filter((id) => id !== deviceId));
   };
 
-  // Delete Multiple Devices at once ("Drag all and delete")
   const handleDeleteMultipleDevices = (deviceIds: string[]) => {
-    // 1. Remove all attached cables
     setCables((prev) =>
       prev.filter((c) => !deviceIds.includes(c.fromDeviceId) && !deviceIds.includes(c.toDeviceId))
     );
-    // 2. Remove devices and unlink any peer interfaces
     setDevices((prev) =>
       prev
         .filter((d) => !deviceIds.includes(d.id))
@@ -1084,12 +899,9 @@ export default function App() {
     setSelectedDeviceIds([]);
   };
 
-  // Delete Cable
   const handleDeleteCable = (cableId: string) => {
     const cable = cables.find((c) => c.id === cableId);
     if (cable) {
-      // Unlink interfaces. The address belonged to the link, so the two ports
-      // give it back with it.
       setDevices((prev) =>
         prev.map((d) => {
           if (d.id === cable.fromDeviceId || d.id === cable.toDeviceId) {
@@ -1112,7 +924,6 @@ export default function App() {
     }
   };
 
-  // Annotation CRUD Operations
   const handleAddAnnotation = (item: AnnotationItem) => {
     setAnnotations((prev) => [...prev, item]);
   };
@@ -1150,10 +961,6 @@ export default function App() {
       if (index === -1 || index === sorted.length - 1) return prev;
       const current = sorted[index];
       const next = sorted[index + 1];
-      // The two layer orders are *swapped*. The old code overwrote the
-      // current one with `next + 1`, which can give two annotations the same
-      // layerOrder -- and a tie sorts arbitrarily, so "bring forward" could
-      // silently leave the annotation where it was.
       return prev
         .map((a) =>
           a.id === current.id
@@ -1173,7 +980,6 @@ export default function App() {
       if (index <= 0) return prev;
       const current = sorted[index];
       const prevItem = sorted[index - 1];
-      // The mirror of the swap above, for the same reason.
       return prev
         .map((a) =>
           a.id === current.id
@@ -1200,7 +1006,6 @@ export default function App() {
     );
   };
 
-  // Delete Current Selection (Multi-Devices, Single Device, Cable, or Annotations)
   const handleDeleteSelected = () => {
     if (selectedDeviceIds.length > 1) {
       handleDeleteMultipleDevices(selectedDeviceIds);
@@ -1217,7 +1022,6 @@ export default function App() {
     }
   };
 
-  // Connect Mode Workflow
   const handleToggleConnectMode = () => {
     setIsConnectMode(!isConnectMode);
     setConnectSourceDevice(null);
@@ -1226,34 +1030,28 @@ export default function App() {
 
   const handleDeviceClickInConnectMode = (device: NetworkDevice) => {
     if (!connectSourceDevice) {
-      // Step 1: User clicked Source Device -> Open Interface Selection Modal for Source
       setInterfaceModalTargetDevice(device);
       setInterfaceModalStep('source');
       setInterfaceModalOpen(true);
     } else {
-      // Step 2: User clicked Target Device
       if (device.id === connectSourceDevice.id) {
         alert('Cannot connect a device to itself.');
         return;
       }
-      // Open Interface Selection Modal for Target
       setInterfaceModalTargetDevice(device);
       setInterfaceModalStep('target');
       setInterfaceModalOpen(true);
     }
   };
 
-  // User selected an interface in the modal
   const handleInterfaceModalSelect = (iface: NetworkInterface) => {
     if (!interfaceModalTargetDevice) return;
 
     if (interfaceModalStep === 'source') {
-      // Source interface chosen
       setConnectSourceDevice(interfaceModalTargetDevice);
       setConnectSourceInterface(iface);
       setInterfaceModalOpen(false);
     } else {
-      // Target interface chosen! Complete Cable creation
       if (!connectSourceDevice || !connectSourceInterface) return;
 
       const sourceDev = connectSourceDevice;
@@ -1265,7 +1063,6 @@ export default function App() {
         (sourceDev.type === 'router' && targetDev.type === 'router') ||
         (sourceDev.type === 'pc' && targetDev.type === 'pc');
 
-      // Create new cable
       const newCable: NetworkCable = {
         id: cableId,
         fromDeviceId: sourceDev.id,
@@ -1277,7 +1074,6 @@ export default function App() {
         cableType: isCrossover ? 'crossover' : 'straight-through',
       };
 
-      // Link interfaces on both devices
       setDevices((prev) =>
         prev.map((d) => {
           if (d.id === sourceDev.id) {
@@ -1312,15 +1108,12 @@ export default function App() {
     }
   };
 
-  // Packet Simulator Engine: Hop-by-hop traversal
   const handleStartSimulation = (sourceId: string, targetId: string, speedMs: number = 400) => {
-    // Whatever pair is being transmitted is the pair the AI banner should
-    // describe. Previously the route was fixed once up front and stayed on
-    // screen for a different pair entirely.
     void refreshAiRoute(sourceId, targetId);
 
-    // Discover route using BFS graph traversal
-    const route = discoverRoute(sourceId, targetId, devices, cables);
+    const measured = getMeasuredForwarding(sourceId, targetId);
+    const route = discoverRoute(sourceId, targetId, devices, cables, measured?.path);
+    const basisNote = describeRouteBasis(route.basis, measured);
 
     if (!route.success && route.hops.length === 0) {
       setSimulationState({
@@ -1344,7 +1137,6 @@ export default function App() {
       return;
     }
 
-    // Set initial routing state
     setSimulationState({
       active: true,
       sourceId,
@@ -1353,7 +1145,7 @@ export default function App() {
       currentHopIndex: 0,
       hopProgress: 0,
       status: 'routing',
-      message: `Routing path discovered: ${route.devicesPath.join(' → ')} (${route.hops.length} hops)`,
+      message: `Routing path discovered: ${route.devicesPath.join(' → ')} (${route.hops.length} hops — ${basisNote})`,
       logs: [
         {
           id: `log-${Date.now()}`,
@@ -1364,19 +1156,18 @@ export default function App() {
         {
           id: `log-${Date.now() + 1}`,
           timestamp: new Date().toLocaleTimeString(),
-          message: `Shortest graph route resolved: ${route.devicesPath.join(' → ')}`,
+          message: `Route resolved (${basisNote}): ${route.devicesPath.join(' → ')}`,
           type: 'info',
         },
       ],
     });
 
-    // Start hop traversal loop
     let currentHop = 0;
     const totalHops = route.hops.length;
 
     const animateHop = () => {
       const hop = route.hops[currentHop];
-      const hopDuration = 600; // ms to travel cable
+      const hopDuration = 600;
       const startTime = performance.now();
 
       const step = (now: number) => {
@@ -1396,8 +1187,6 @@ export default function App() {
         if (progress < 1) {
           animFrameRef.current = requestAnimationFrame(step);
         } else {
-          // Hop completed!
-          // Log hop
           setSimulationState((prev) => ({
             ...prev,
             logs: [
@@ -1412,7 +1201,6 @@ export default function App() {
             ],
           }));
 
-          // Check if packet was dropped at this hop
           if (!route.success && route.droppedAtDeviceId === hop.toDeviceId) {
             setSimulationState((prev) => ({
               ...prev,
@@ -1432,10 +1220,8 @@ export default function App() {
             return;
           }
 
-          // Move to next hop if available
           if (currentHop + 1 < totalHops) {
             currentHop++;
-            // Pause 300-500ms between each hop as required!
             setSimulationState((prev) => ({
               ...prev,
               status: 'waiting',
@@ -1446,7 +1232,6 @@ export default function App() {
               animateHop();
             }, speedMs);
           } else {
-            // All hops finished successfully!
             setSimulationState((prev) => ({
               ...prev,
               status: 'success',
@@ -1457,13 +1242,12 @@ export default function App() {
                 {
                   id: `log-delivered-${Date.now()}`,
                   timestamp: new Date().toLocaleTimeString(),
-                  message: `Packet drawn across ${totalHops} hop(s) to ${targetId}. This is the canvas animation only — no ping was sent, so latency and loss are not measured here. Use Live Metrics or Analytics to measure them on the lab.`,
+                  message: `Packet drawn across ${totalHops} hop(s) to ${targetId} following ${basisNote}. This is the canvas animation only — no ping was sent, so latency and loss are not measured here. Use Live Metrics or Analytics to measure them on the lab.`,
                   type: 'success',
                 },
               ],
             }));
 
-            // Auto-clear active simulation banner after 4 seconds
             animTimeoutRef.current = setTimeout(() => {
               setSimulationState((prev) => ({ ...prev, active: false }));
             }, 4000);
@@ -1474,21 +1258,15 @@ export default function App() {
       animFrameRef.current = requestAnimationFrame(step);
     };
 
-    // Begin first hop after brief pause
     animTimeoutRef.current = setTimeout(() => {
       animateHop();
     }, 200);
   };
 
-  // Selected device object
   const selectedDevice = devices.find((d) => d.id === selectedDeviceId) || null;
 
-  // Wait for /api/auth/me before deciding anything. Rendering the landing page
-  // during this window and then swapping it out would show a signed-out header
-  // to someone who is in fact signed in.
   if (!authResolved) return <AuthLoading />;
 
-  // Dedicated SaaS Landing Page View vs Main Workspace Layout
   if (activeTab === 'home') {
     return (
       <div id="netrouteai-root" className="min-h-screen bg-base text-ink font-sans">
@@ -1507,9 +1285,6 @@ export default function App() {
     );
   }
 
-  // Every other tab is inside the workspace, which is not reachable without an
-  // account. `activeTab` is restored from nothing on reload, but a stale value
-  // could survive a future navigation change, so the check is explicit.
   if (!user) {
     return (
       <div id="netrouteai-root" className="min-h-screen bg-base text-ink font-sans">
@@ -1526,10 +1301,6 @@ export default function App() {
     );
   }
 
-  /* The canvas is loaded once the account is known. Rendering the workspace
-   * before that lands would put an empty canvas on screen for a frame and then
-   * fill it in, which reads as "my topology was deleted" rather than as a
-   * load. One commit later it is correct, so wait for it. */
   if (hydratedFor !== user.id) return <AuthLoading />;
 
   return (
@@ -1537,7 +1308,6 @@ export default function App() {
       id="netrouteai-root"
       className="h-screen overflow-hidden bg-base text-ink flex flex-col font-sans"
     >
-      {/* 1. Full-Width Top Navbar */}
       <Navbar
         deviceCount={devices.length}
         cableCount={cables.length}
@@ -1548,9 +1318,7 @@ export default function App() {
         onSignOut={handleSignOut}
       />
 
-      {/* 2. Main Dashboard Split Layout */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Left Sidebar */}
         <Sidebar
           activeTab={activeTab}
           onTabChange={(tab) => {
@@ -1563,10 +1331,8 @@ export default function App() {
           onLogout={handleSignOut}
         />
 
-        {/* Dynamic Center Area based on activeTab */}
         {activeTab === 'designer' ? (
           <div className="flex-1 flex flex-col h-full overflow-hidden">
-            {/* Top Toolbar */}
             <Toolbar
               isConnectMode={isConnectMode}
               onToggleConnectMode={handleToggleConnectMode}
@@ -1619,10 +1385,6 @@ export default function App() {
               onTeardown={handleTeardown}
             />
 
-            {/* A canvas that could not be written to storage. Shown here,
-                over the canvas, because the failure is invisible otherwise:
-                the workspace still works, and nothing is lost until the next
-                sign-in. */}
             {storageError && (
               <div
                 id="storage-error-banner"
@@ -1633,12 +1395,9 @@ export default function App() {
               </div>
             )}
 
-            {/* Core Designer 3-Column Split: Device Palette | Canvas | Properties Panel */}
             <div className="relative flex-1 flex h-full overflow-hidden">
-              {/* Device Palette */}
               <DevicePalette onAddDevice={(type) => handleAddDevice(type)} />
 
-              {/* Topology SVG Canvas */}
               <NetworkCanvas
                 devices={devices}
                 cables={cables}
@@ -1679,7 +1438,6 @@ export default function App() {
                 onUpdateCableControlPoint={handleUpdateCableControlPoint}
                 onDeviceClickInConnectMode={handleDeviceClickInConnectMode}
                 onDropDevice={handleAddDevice}
-                // Annotations
                 annotations={annotations}
                 selectedAnnotationId={selectedAnnotationId}
                 selectedAnnotationIds={selectedAnnotationIds}
@@ -1712,7 +1470,6 @@ export default function App() {
                 currentBorderColor={drawingSettings.borderColor}
                 currentBorderWidth={drawingSettings.borderWidth}
                 currentOpacity={drawingSettings.opacity}
-                // Marquee box selection
                 isMarqueeMode={isMarqueeMode}
                 onSelectAllDevices={handleSelectAllDevices}
                 onDeleteSelected={handleDeleteSelected}
@@ -1720,7 +1477,6 @@ export default function App() {
                 packets={packets}
               />
 
-              {/* Floating Cisco Packet Tracer Drawing Palette */}
               <DrawingPalette
                 isOpen={isDrawingPaletteOpen}
                 onClose={() => setIsDrawingPaletteOpen(false)}
@@ -1767,7 +1523,6 @@ export default function App() {
                 }
               />
 
-              {/* AI Route Recommendation Result Banner */}
               {aiRouteResult && (
                 <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 bg-base/95 border border-ok/50 rounded-xl shadow-2xl shadow-lift px-5 py-3 max-w-lg">
                   <div className="flex items-center gap-3">
@@ -1790,11 +1545,6 @@ export default function App() {
                         {aiRouteResult.best_route.join(' → ')}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[10px] text-ink-muted font-mono">
-                        {/* Every one of these is optional. They used to be
-                            printed unconditionally, so a path whose latency
-                            was unknown rendered "Latency: ms" and one with no
-                            bandwidth rendered "Bandwidth:  Mbps". A figure
-                            that does not exist is left out, not shown empty. */}
                         {typeof aiRouteResult.latency === 'number' && (
                           <span>Latency: {aiRouteResult.latency} ms</span>
                         )}
@@ -1807,12 +1557,18 @@ export default function App() {
                           <span>Throughput: {aiRouteResult.metrics.throughput} Mbps</span>
                         )}
                       </div>
-                      {/* Whether the figures above were measured or modelled
-                          is the difference between a reading and an estimate,
-                          so it is stated rather than left to be guessed. */}
                       <div className="text-[10px] text-ink-faint font-mono mt-1">
                         {aiRouteResult.measurement_note || aiRouteResult.measurement_basis}
                       </div>
+                      {measuredForPair && (
+                        <div className="text-[10px] font-mono mt-1 text-ai">
+                          Animation follows {describeRouteBasis('measured', measuredForPair)}:{' '}
+                          {measuredForPair.path.join(' → ')}
+                          {aiRouteResult.best_route.join('→') !== measuredForPair.path.join('→')
+                            ? ' — this recommendation differs, so the green highlight marks the measured path.'
+                            : ''}
+                        </div>
+                      )}
                     </div>
                     <button
                       onClick={() => {
@@ -1828,9 +1584,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* AI Route Recomputation Indicator: shown while a route for a
-                  newly chosen pair is being fetched, so the gap between the
-                  old route clearing and the new one landing is explained. */}
               {isAiAnalyzing && (
                 <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 bg-base/95 border border-accent/50 rounded-xl shadow-2xl px-4 py-2.5 max-w-lg">
                   <div className="flex items-center gap-2 text-xs text-ink-soft font-mono">
@@ -1840,7 +1593,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* AI Error Banner */}
               {aiError && (
                 <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 bg-base/95 border border-bad/50 rounded-xl shadow-2xl px-5 py-3 max-w-lg">
                   <div className="flex items-center gap-3">
@@ -1862,7 +1614,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Right Panel: Cable Properties when cable selected, Device Properties otherwise */}
               {selectedCableId ? (
                 <CablePropertiesPanel
                   cable={cables.find((c) => c.id === selectedCableId) || null}
@@ -1904,8 +1655,6 @@ export default function App() {
         ) : null}
       </div>
 
-      {/* 3. Modal Dialogs */}
-      {/* Interface Selection Popup for Connect Mode */}
       {interfaceModalTargetDevice && (
         <InterfaceModal
           isOpen={interfaceModalOpen}
@@ -1924,7 +1673,6 @@ export default function App() {
         />
       )}
 
-      {/* Cisco CLI Interactive Terminal Window */}
       <CiscoCLIModal
         device={cliTargetDevice}
         isOpen={cliModalOpen}
@@ -1935,7 +1683,6 @@ export default function App() {
         onUpdateDevice={handleUpdateDevice}
       />
 
-      {/* Packet Transmission Simulator Setup Dialog */}
       <PacketSimulatorModal
         isOpen={packetSimModalOpen}
         onClose={() => setPacketSimModalOpen(false)}
@@ -1952,14 +1699,10 @@ export default function App() {
         packetGeneratorConfig={packetGeneratorConfig}
       />
 
-      {/* Settings Modal */}
       <SettingsModal
         isOpen={settingsModalOpen}
         onClose={() => setSettingsModalOpen(false)}
         onClearLocalStorage={() => {
-          // Forget this account's saved canvas and blank the workspace. It
-          // used to load the default R1/R2 preset instead, which meant
-          // "clear my data" quietly handed you somebody else's starter network.
           clearTopology(userId);
           handleResetCanvas();
         }}

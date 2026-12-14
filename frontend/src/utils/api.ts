@@ -1,21 +1,5 @@
 import { API_BASE } from "./config";
 
-/**
- * `fetch` that explains a *network* failure instead of saying "Failed to fetch".
- *
- * A rejected fetch is not an HTTP error: the request never got an answer, so
- * there is no status code and no `detail` to show. The browser's own message
- * for it is "Failed to fetch", which tells the reader nothing they can act
- * on -- it does not say which address was unreachable, and it does not say
- * that the backend is probably not running. `describeFailure` covers the other
- * case (an answer that arrived with an error status); this covers the one it
- * cannot.
- *
- * The port hint is only true in the dev layout, where the browser does talk
- * to :8000 directly. In a deployed build `API_BASE` is "" -- same origin,
- * through nginx -- so there is no port 8000 for the visitor to check, and
- * naming one sends them looking at their own machine's port 8000.
- */
 async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
   try {
     return await fetch(input, init);
@@ -56,37 +40,21 @@ export interface Topology {
   auto_ip?: boolean;
 }
 
-/** What `/api/routing/recommend` answers with.
- *
- *  The figures here are measured on the running lab when the lab really is
- *  the uploaded canvas, and modelled from the canvas when it is not --
- *  `measurement_basis` says which, so nothing has to be guessed from the
- *  numbers themselves. */
 export interface AiRouteRecommendation {
   algorithm: string;
   best_route: string[];
-  /** End-to-end latency in ms, measured by real ICMP echo requests. Null when
-   *  there was no lab to measure against -- never a modelled sum presented as
-   *  an observation. */
   latency: number | null;
   confidence: number;
   hop_count: number;
   total_cost: number;
-  /** The path's graph-derived figures. Every one of them is optional: a path
-   *  with an unmeasured hop has no end-to-end latency, and the backend sends
-   *  null rather than a number for it. */
   metrics: Record<string, number | null>;
   path?: string[];
   model: string;
   quality_score: number;
   path_ranking: Array<Record<string, unknown>>;
-  /** "live lab" when every figure came from a command run in a container,
-   *  "canvas topology" when only the drawn graph was available. */
   measurement_basis: string;
   measurement_note: string;
-  /** Which rows the Random Forest was fitted on. */
   training_basis: string;
-  /** How far ahead of the runner-up the recommended path is. */
   margin: number;
   measured?: Record<string, unknown> | null;
 }
@@ -117,12 +85,6 @@ export async function getAiRouteRecommendation(
   return response.json();
 }
 
-/* ------------------------------------------------------------------ *
- * Live lab
- *
- * Everything below reports values measured from the running Docker/FRR
- * lab. The analytics page renders these instead of modelled placeholders.
- * ------------------------------------------------------------------ */
 
 export interface LabDevice {
   id: string;
@@ -195,15 +157,15 @@ export interface RouteReport {
   hops: Array<{ hop: number; address: string | null; device: string | null; rtt_ms: number | null }>;
   links: PathLink[];
   computed: {
-    /** Kernel-reported speed of the bottleneck transit interface, or null when
-     *  the kernel has no figure for it. Never a default. */
     bandwidth: number | null;
     bandwidth_basis: string;
     latency: number | null;
     latency_basis: string;
-    /** Worst measured segment, not a mean, so one dead hop cannot read small. */
     packet_loss: number | null;
     total_cost: number;
+    least_cost?: number | null;
+    least_cost_path?: string[] | null;
+    cost_gap?: number | null;
     modelled_hops: number;
     path_hops: number;
   };
@@ -213,7 +175,8 @@ export interface ComparisonRow {
   parameter: string;
   ospf: string;
   ai: string;
-  winner: "ospf" | "ai" | "tie" | "n/a";
+  dqn?: string;
+  winner: "ospf" | "ai" | "dqn" | "tie" | "n/a";
   detail: string;
 }
 
@@ -252,23 +215,16 @@ export interface LiveAnalytics {
   active_method: RoutingMethod;
   ospf: RouteReport;
   ai: RouteReport;
-  /** Which method the routers are really forwarding right now, from the traceroute. */
+  dqn?: RouteReport;
   forwarding_method: RoutingMethod | null;
-  /** Device chain the packet really walked, recovered from traceroute hop IPs.
-   *  Empty when the trace had a gap: a hop nobody answered for means the chain
-   *  is unknown, not short. */
   path_taken: string[];
-  /** False when a hop in the traceroute went unanswered, so `path_taken` cannot
-   *  be trusted and `path_taken_matches` is all false for that reason alone. */
   path_taken_complete: boolean;
   path_taken_gaps: string[];
-  /** Which methods the walked path agrees with. */
   path_taken_matches: Record<RoutingMethod, boolean>;
   active: {
     method: RoutingMethod;
     label: string;
     path: string[];
-    /** True when the routers are genuinely forwarding this method's path. */
     in_effect: boolean;
     note: string;
     steer: SteerPlan;
@@ -284,12 +240,8 @@ export interface LiveAnalytics {
     target_ip: string;
     packets_sent: number;
     packets_received: number;
-    /** Smallest loss percentage this packet count can actually express: 1/N.
-     *  With 12 packets one drop reads as 8.3%, so "0.0%" means "none of the 12
-     *  were lost", not "loss below 1%". */
     loss_resolution_percent?: number;
     addresses_tried: Array<{ ip: string; reachable: boolean }>;
-    /** Real traceroute hops with the answering address and owning device. */
     hops: Array<{
       hop: number;
       address: string | null;
@@ -298,17 +250,10 @@ export interface LiveAnalytics {
     }>;
     command: string;
     traceroute_command: string | null;
-    /** How many traceroute runs it took to get a trace with no unanswered hop. */
     traceroute_attempts?: number;
     traceroute_complete?: boolean;
     diagnosis: string | null;
   };
-  /** Candidate paths the model ranked.
-   *
-   *  These are *estimates*: they come from the graph's edge attributes, not
-   *  from a wire. Only the selected path is measured, and its measurements are
-   *  in `end_to_end` and in the per-method route reports. The names say
-   *  "estimated" so an estimate cannot be read as a reading. */
   ai_ranking: Array<{
     path: string[];
     quality: number;
@@ -319,27 +264,21 @@ export interface LiveAnalytics {
     hop_count: number;
     measured: false;
   }>;
-  /** What the candidate estimates above are derived from. */
   ai_ranking_basis: string;
+  dqn_ranking?: Array<Record<string, unknown>>;
   model: string;
-  /** What actually scored the paths. "heuristic" means no trained model was
-   *  available, so the page must not call the result a Random Forest. */
   training_basis: string;
   confidence: number;
   comparison: { rows: ComparisonRow[] };
-  /** The link a convergence measurement would break. The measurement itself is
-   *  its own endpoint, because it takes the link down. */
   convergence_link?: { container: string; interface: string } | null;
 }
 
-/** Read a FastAPI error body so the UI can show the real reason, not "failed". */
 async function describeFailure(response: Response, action: string): Promise<string> {
   let detail = response.statusText;
   try {
     const body = await response.json();
     if (body?.detail) detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
   } catch {
-    /* keep statusText */
   }
   return `${action} failed (${response.status}): ${detail}`;
 }
@@ -350,12 +289,7 @@ export async function getLabStatus(): Promise<LabStatus> {
   return response.json();
 }
 
-/* ------------------------------------------------------------------ */
-/* Deploying the drawn topology as the lab that gets measured          */
-/* ------------------------------------------------------------------ */
 
-/** Address class of a link. The mask follows from it, so there is nothing
- *  to type: A -> 255.0.0.0, B -> 255.255.0.0, C -> 255.255.255.0. */
 export type AddressClass = "A" | "B" | "C";
 
 export const ADDRESS_CLASSES: AddressClass[] = ["A", "B", "C"];
@@ -368,8 +302,6 @@ export const MASK_FOR_CLASS: Record<AddressClass, string> = {
 
 export const PREFIX_FOR_CLASS: Record<AddressClass, number> = { A: 8, B: 16, C: 24 };
 
-/** What the designer sends. Addresses already on a link are sent verbatim so
- *  the lab uses the IP the canvas shows; blanks are filled in by the backend. */
 export interface DeployTopologyPayload {
   routers: Array<{ id: string; name: string; type: string; area: number; router_id?: string }>;
   links: Array<{
@@ -408,22 +340,12 @@ export interface DeployRouter {
   name?: string;
 }
 
-/** What the deploy did about OSPF convergence.
- *
- *  A deploy returns once the routers have finished learning the topology, so
- *  "deployed" means "ready to measure" rather than "the containers are up".
- *  `converged: false` means the lab is running but its routing tables were
- *  still settling when the wait ran out, and the numbers it gives are what
- *  was true at that moment. */
 export interface DeployConvergence {
   converged: boolean;
   waited_seconds: number;
   settled_seconds?: number;
-  /** Routes each router held when the wait ended. */
   routes?: Record<string, number>;
-  /** OSPF neighbours each router had reached the Full state. */
   neighbours?: Record<string, number>;
-  /** How many neighbours each router should have, from the plan. */
   expected_neighbours?: Record<string, number>;
   detail?: string;
 }
@@ -436,12 +358,6 @@ export interface DeployResult {
   links: DeployLink[];
   areas: number[];
   interfaces: Record<string, Record<string, string>>;
-  /** Anything the backend had to change, said out loud.
-   *
-   *  A link that was given an address this machine is already using is moved
-   *  off it -- Docker gives every network it creates a route on the host, and
-   *  a route for the network the laptop is on takes the laptop's own traffic
-   *  away from its router. The move is reported rather than done quietly. */
   notes?: string[];
   convergence?: DeployConvergence;
 }
@@ -453,13 +369,6 @@ export interface DeployState {
   interfaces: Record<string, Record<string, string>> | null;
 }
 
-/** Build the running lab from the topology drawn in the designer.
- *
- *  The canvas is the source of truth: addresses, OSPF costs and areas already
- *  on the canvas are used as given, and anything blank is allocated by the
- *  backend and returned in the result for the canvas to adopt. That returned
- *  plan is what the routers are actually configured with, verified against
- *  `show ip ospf interface` before the call returns. */
 export async function deployLab(
   topology: DeployTopologyPayload,
   waitSeconds = 90
@@ -473,7 +382,6 @@ export async function deployLab(
   return response.json();
 }
 
-/** Which lab is currently measurable, and the address plan it was built from. */
 export async function getDeployState(): Promise<DeployState> {
   const response = await apiFetch(`${API_BASE}/api/lab/deploy`);
   if (!response.ok) throw new Error(await describeFailure(response, "Lab state"));
@@ -486,8 +394,6 @@ export async function teardownDeployedLab(): Promise<{ removed: boolean; detail:
   return response.json();
 }
 
-/** Plan addresses without touching Docker, so the canvas can show an IP the
- *  moment a link is drawn rather than after a two-minute deploy. */
 export async function previewAddresses(
   topology: DeployTopologyPayload
 ): Promise<DeployResult> {
@@ -500,7 +406,13 @@ export async function previewAddresses(
   return response.json();
 }
 
-export type RoutingMethod = "ospf" | "ai";
+export type RoutingMethod = "ospf" | "ai" | "dqn";
+
+export const ROUTING_METHOD_LABELS: Record<RoutingMethod, string> = {
+  ospf: "OSPF",
+  ai: "AI (Random Forest)",
+  dqn: "AI (DQN)",
+};
 
 export async function getLiveAnalytics(
   source: string,
@@ -522,11 +434,6 @@ export async function getLiveAnalytics(
   return response.json();
 }
 
-/** Put a chosen routing method's path into effect, or hand the pair back to OSPF.
- *
- *  `apply: true` installs one static route per hop on the routers along the
- *  chosen path; static routes beat OSPF so FRR really forwards it. `apply: false`
- *  removes them and OSPF resumes. Returns the command that ran. */
 export async function setRoutingMethod(
   source: string,
   destination: string,
@@ -570,6 +477,41 @@ export async function measureLabPath(
     body: JSON.stringify({ source, destination, count }),
   });
   if (!response.ok) throw new Error(await describeFailure(response, "Measurement"));
+  return response.json();
+}
+
+export interface ModelEvaluation {
+  available: boolean;
+  model?: string;
+  accuracy?: number;
+  accuracy_percent?: number;
+  confusion_matrix?: { labels: string[]; matrix: number[][] };
+  per_class?: Record<string, { precision: number; recall: number; f1: number; support: number }>;
+  train_rows?: number;
+  test_rows?: number;
+  measured_rows?: number;
+  split?: string;
+  classes_present?: string[];
+  notes?: string;
+  reason?: string;
+}
+
+export interface DatasetStats {
+  total: number;
+  measured: number;
+  synthetic: number;
+  measured_ratio: number;
+  labels: Record<string, number>;
+  ready_for_training: boolean;
+  ready_reason: string;
+  min_training_rows: number;
+  rf_evaluation?: ModelEvaluation;
+  dqn_evaluation?: ModelEvaluation;
+}
+
+export async function getDatasetStats(): Promise<DatasetStats> {
+  const response = await apiFetch(`${API_BASE}/api/dataset`);
+  if (!response.ok) throw new Error(await describeFailure(response, "Dataset stats"));
   return response.json();
 }
 
@@ -620,19 +562,21 @@ export async function setLinkState(
 export interface BandwidthResult {
   container: string;
   sample_seconds: number;
+  total_seconds?: number;
+  samples?: number;
   rx_bytes: number;
   tx_bytes: number;
   throughput_mbps: number;
+  throughput_min_mbps?: number;
+  throughput_max_mbps?: number;
+  throughput_samples_mbps?: number[];
+  spread_percent?: number;
   utilization_percent: number;
-  /** The interface the headline figure came from. A probe is one flow, so it
-   *  crosses exactly one egress interface; anything else moving during the
-   *  sample is unrelated traffic and is reported separately rather than added in. */
   measured_interface?: string | null;
   per_interface?: Record<string, { rx_bytes: number; tx_bytes: number }>;
   source?: string;
   destination?: string;
   peers_pinged?: string[];
-  /** False when nothing answered and the counters never moved. */
   reachable?: boolean;
   note?: string;
 }
@@ -650,18 +594,11 @@ export interface LabPingResult {
   rtt_avg_ms: number | null;
   rtt_max_ms: number | null;
   jitter_ms: number | null;
-  /** The per-packet reply lines, in order. */
   replies: string[];
-  /** The command's unedited stdout. */
   output: string;
   exit_code: number;
 }
 
-/** Ping a literal address from a lab router's own container.
- *
- *  The designer's CLI asks about whatever address the user types, which is not
- *  necessarily one the discovery index knows, so it cannot go through the
- *  source/destination measurement path. */
 export async function pingLabDevice(
   device: string,
   target: string,
@@ -676,12 +613,6 @@ export async function pingLabDevice(
   return response.json();
 }
 
-/** Achieved throughput, derived from real /proc/net/dev counter deltas while
- *  the container generates traffic. Not a configured link speed.
- *
- *  `destination` is the peer actually pinged. It does not have to be adjacent:
- *  the counters being sampled are the source container's own, and they move for
- *  a destination several hops away just as they do for a neighbour. */
 export async function measureBandwidth(
   source: string,
   destination: string,
@@ -699,7 +630,6 @@ export async function measureBandwidth(
 export interface OspfAreaInterface {
   interface: string;
   state: string;
-  /** Integer form. Area 0 is the backbone. */
   area: number;
   area_dotted: string;
   address: string | null;
@@ -715,7 +645,6 @@ export interface OspfAreaRouter {
   interfaces: OspfAreaInterface[];
   areas: number[];
   areas_dotted: string[];
-  /** "ABR" when the router holds interfaces in more than one area. */
   role: string;
   backbone: boolean;
   operational: boolean;
@@ -731,7 +660,6 @@ export interface OspfAreaInventory {
   errors: { device: string; error: string }[];
 }
 
-/** Every OSPF interface's area in the live lab, read from `show ip ospf interface`. */
 export async function getOspfAreas(): Promise<OspfAreaInventory> {
   const response = await apiFetch(`${API_BASE}/api/lab/ospf/areas`);
   if (!response.ok) throw new Error(await describeFailure(response, "OSPF areas"));
@@ -766,11 +694,6 @@ export interface OspfAreaApplied {
   message: string;
 }
 
-/** Preview or apply an interface area change.
- *
- *  A preview must be requested before the apply for the same device, interface
- *  and area; the backend refuses an un-previewed apply so the blast radius
- *  cannot be skipped. Area 0 is the backbone and is rejected as a target. */
 export async function setOspfArea(
   device: string,
   iface: string,
@@ -797,11 +720,6 @@ export interface TrafficGenerator {
   running: boolean;
 }
 
-/** Start or stop continuous background traffic in a lab device.
- *
- *  The interface counters on this page only advance while something is sending
- *  packets. This puts a real ping loop on the wire so they do, and the UI
- *  reports the condition rather than presenting a static counter as live. */
 export async function setTraffic(
   device: string,
   running: boolean,
@@ -823,7 +741,6 @@ export async function setTraffic(
   return response.json();
 }
 
-/** Which devices are currently generating traffic. */
 export async function getTraffic(): Promise<{ generators: TrafficGenerator[] }> {
   const response = await apiFetch(`${API_BASE}/api/lab/traffic`);
   if (!response.ok) throw new Error(await describeFailure(response, "Traffic generator"));
@@ -833,34 +750,23 @@ export async function getTraffic(): Promise<{ generators: TrafficGenerator[] }> 
 export interface ConvergenceResult {
   convergence_ms: number | null;
   detected: boolean;
-  /** The link that was broken. Absent when the measurement failed before a
-   *  link was chosen, so it must never be dereferenced unguarded. */
   link?: { container: string; interface: string };
   post_recovery_latency_ms: number | null;
   post_recovery_loss_percent: number | null;
-  /** True when the interface was up beforehand and this call put it back. */
   link_restored?: boolean;
-  /** True when the interface was already down, so it is still down. */
   link_was_down_before?: boolean;
-  /** False when the failed link is a cut edge, so there is nothing to fail over
-   *  to and a missing convergence time is a property of the topology. */
   alternate_path_exists?: boolean;
-  /** True when the pair being measured recovered without ever using the failed
-   *  link, so the time says nothing about failover. */
   destination_avoided_failed_link?: boolean;
   note?: string | null;
   baseline_reachable?: boolean;
   recovered_reachable?: boolean;
+  failure_detected_ms?: number | null;
+  recovery_from_failure_ms?: number | null;
+  link_down_confirmed?: boolean;
   poll_attempts?: number;
   error?: string;
 }
 
-/** Time how long the network takes to recover from a link failure.
- *
- *  `link` is optional: left out, the backend picks the first transit interface
- *  on the path between the two routers, which is the link whose failure the
- *  figure is actually about. Breaking some other link would measure a failure
- *  the pair never experienced. */
 export async function measureConvergence(
   source: string,
   destination: string,

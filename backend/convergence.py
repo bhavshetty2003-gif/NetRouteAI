@@ -1,17 +1,4 @@
-"""Convergence-time measurement.
-
-Convergence is the wall-clock time between a topology change and the network
-finding a working replacement route. Measured the way the spec describes:
-
-    t0 = now
-    disable the link  (ip link set <iface> down)
-    poll reachability of the destination until it succeeds
-    convergence = now - t0
-
-`ip link set down` on an OSPF transit link does not immediately break the
-forwarding path (FRR keeps the adjacency until the dead timer expires), so the
-poll loop measures what actually matters: when traffic flows again.
-"""
+"""Convergence-time measurement."""
 
 from __future__ import annotations
 
@@ -34,16 +21,7 @@ def measure_convergence(
     timeout: float = 60.0,
     poll_interval: float = 0.25,
 ) -> dict[str, Any]:
-    """Bring a link down and time how long routing takes to recover.
-
-    `source`/`destination` are lab device ids (e.g. "R1"), which are resolved to
-    container names and IPs. link = {"container": "r2", "interface": "eth0"}.
-
-    The default timeout is 60s because OSPF's dead timer is 40s: a link that
-    carries the only route to the destination stays unreachable until the dead
-    timer expires, and the adjacency rebuild after that takes a few more
-    seconds. Timeout below ~45s reports `detected: false` for that case.
-    """
+    """Measure convergence."""
     client = _client()
 
     from lab_topology import discover_lab
@@ -62,8 +40,15 @@ def measure_convergence(
     source_container = container_map[src]
     target_ip = ip_index[dst]
 
-    def ping_source(count: int, interval: float):
-        return probe_ping(client, source_container, target_ip, count=count, interval=interval)
+    def ping_source(count: int, interval: float, wait: float = 1):
+        return probe_ping(
+            client,
+            source_container,
+            target_ip,
+            count=count,
+            interval=interval,
+            wait_seconds=wait,
+        )
 
     container_name = link["container"]
     interface = link["interface"]
@@ -75,94 +60,113 @@ def measure_convergence(
     before = parse_link_stats(_demux(before_out))
     was_up = bool(before) and before[0]["state"] == "up"
 
-    # A link with no way round it cannot converge, and reporting that as a bare
-    # `detected: false` reads like a failed measurement. Whether the topology has
-    # a second route is knowable from the discovered links, so it is checked up
-    # front and the reason travels with the result.
     no_alternate = not _has_alternate_path(lab, container_name, interface)
 
-    # Baseline reachability before the change
     baseline = ping_source(2, 0.1)
+    if not baseline["reachable"]:
+        return {
+            "source": source,
+            "destination": destination,
+            "link": link,
+            "convergence_ms": None,
+            "detected": False,
+            "baseline_reachable": False,
+            "recovered_reachable": False,
+            "post_recovery_latency_ms": None,
+            "post_recovery_loss_percent": None,
+            "poll_attempts": 0,
+            "timeout_seconds": timeout,
+            "link_restored": bool(was_up),
+            "link_was_down_before": not was_up,
+            "alternate_path_exists": not no_alternate,
+            "failure_detected_ms": None,
+            "recovery_from_failure_ms": None,
+            "note": (
+                f"{source} could not reach {destination} before the link was "
+                "touched, so there is no working path to recover. The link was "
+                "not broken."
+            ),
+            "destination_avoided_failed_link": False,
+        }
 
+    link_state = set_link_state(client, container_name, interface, up=False)
     started = time.perf_counter()
-    set_link_state(client, container_name, interface, up=False)
 
+    failure_after: float | None = None
     recovered_after: float | None = None
     attempts = 0
-    # The link comes back up whatever happens. Bringing it down is a temporary
-    # measurement, and leaving it down because the poll loop raised or was cut
-    # short would silently change the network for everything measured after --
-    # which is exactly what happened once: a timed-out run left R1's link to R2
-    # down, and the next measurement honestly reported a detour through R12 and
-    # R11 with no indication that anything had been injected.
     try:
         while time.perf_counter() - started < timeout:
             attempts += 1
-            probe = ping_source(1, 0.05)
+            probe = ping_source(1, 0.05, wait=1)
+            elapsed = time.perf_counter() - started
             if probe["reachable"]:
-                recovered_after = time.perf_counter() - started
-                break
+                if failure_after is not None:
+                    recovered_after = elapsed
+                    break
+            elif failure_after is None:
+                failure_after = elapsed
             time.sleep(poll_interval)
     finally:
         restored = set_link_state(client, container_name, interface, up=True) if was_up else None
 
     after = ping_source(3, 0.1)
 
+    avoided = failure_after is None and after["reachable"]
+
+    if avoided:
+        note = (
+            f"{source} -> {destination} kept answering after {container_name}/"
+            f"{interface} was taken down, so this pair never crossed that link "
+            "and there is no failure-over time to measure."
+        )
+    elif failure_after is not None and recovered_after is None:
+        note = (
+            "This link is the only route between its two ends, so there was "
+            "nothing to fail over to. Convergence is undefined for it, not "
+            "unmeasured."
+            if no_alternate
+            else "The pair did not recover within the timeout."
+        )
+    else:
+        note = None
+
     return {
         "source": source,
         "destination": destination,
         "link": link,
-        "convergence_ms": round(recovered_after * 1000, 1) if recovered_after else None,
+        "convergence_ms": round(recovered_after * 1000, 1) if recovered_after is not None else None,
         "detected": recovered_after is not None,
         "baseline_reachable": baseline["reachable"],
         "recovered_reachable": after["reachable"],
         "post_recovery_latency_ms": after["rtt_avg_ms"],
         "post_recovery_loss_percent": after["loss_percent"],
-        "poll_attempts": attempts,
-        "timeout_seconds": timeout,
-        # A link that was already down before this call stays down on purpose;
-        # saying so is the difference between "we put it back" and "we found it
-        # broken and left it that way".
-        "link_restored": bool(was_up),
-        "link_was_down_before": not was_up,
-        # False convergence is a property of the topology, not of OSPF: on a cut
-        # link there is nothing to converge to. Without this the UI can only say
-        # "not detected" and the reader has to guess whether the router was slow
-        # or the topology had no other way across.
-        "alternate_path_exists": not no_alternate,
-        # Only meaningful when nothing recovered. A cut link can still "converge"
-        # instantly when the pair being measured never used it -- R2 -> R6 does
-        # not cross R4-R5 -- and calling that a convergence time would be
-        # measuring a link the traffic avoided.
-        "note": (
-            "This link is the only route between its two ends, so there is nothing "
-            "to fail over to. Convergence is undefined for it, not unmeasured."
-            if no_alternate and recovered_after is None
+        "failure_detected_ms": (
+            round(failure_after * 1000, 1) if failure_after is not None else None
+        ),
+        "recovery_from_failure_ms": (
+            round((recovered_after - failure_after) * 1000, 1)
+            if recovered_after is not None and failure_after is not None
             else None
         ),
-        "destination_avoided_failed_link": (
-            bool(recovered_after is not None and no_alternate)
-        ),
+        "poll_attempts": attempts,
+        "timeout_seconds": timeout,
+        "link_down_confirmed": bool(link_state.get("ok")),
+        "link_restored": bool(was_up),
+        "link_was_down_before": not was_up,
+        "alternate_path_exists": not no_alternate,
+        "note": note,
+        "destination_avoided_failed_link": avoided,
     }
 
 
 def _has_alternate_path(
     lab: dict[str, Any], container: str, interface: str
 ) -> bool:
-    """Is there another route between the two routers this interface joins?
-
-    Answered from the discovered links, before anything is brought down: if
-    removing this link leaves the graph connected, OSPF has a second path to
-    converge onto. If it does not, the interface sits on a cut edge and no amount
-    of waiting will produce a convergence time.
-
-    Anything that cannot be identified returns True. Claiming "there is no way
-    round this" on a link we failed to identify would report a topology property
-    we have not actually established.
-    """
+    """Has alternate path."""
     import ipaddress
 
-    from networkx import is_connected
+    import networkx as nx
 
     from ospf_ai_service import lab_graph
 
@@ -175,9 +179,6 @@ def _has_alternate_path(
     if not address:
         return True
 
-    # The discovered link carries the real prefix. An address on its own does
-    # not: `ip_interface("192.168.4.2").network` is a /32, which would match
-    # nothing and silently report every link as having a way round it.
     ends: list[str] | None = None
     for link in lab.get("links", []):
         try:
@@ -195,6 +196,6 @@ def _has_alternate_path(
         return True
     trimmed = graph.copy()
     trimmed.remove_edge(*ends)
-    if trimmed.number_of_nodes() < 2:
+    if not trimmed.has_node(ends[0]) or not trimmed.has_node(ends[1]):
         return True
-    return is_connected(trimmed)
+    return nx.has_path(trimmed, ends[0], ends[1])

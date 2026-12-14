@@ -35,7 +35,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Initialize CLI terminal on device change or initial open
   useEffect(() => {
     if (device) {
       setMode('user');
@@ -86,7 +85,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       return;
     }
 
-    // Add to history
     setHistory((prev) => [...prev, trimmed]);
     setHistoryIdx(-1);
 
@@ -96,10 +94,8 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
     const arg2 = parts[2];
     const arg3 = parts[3];
 
-    // Log prompt with user command
     const newOutput: OutputLine[] = [{ text: `${getPrompt()} ${trimmed}`, type: 'prompt' }];
 
-    // Help command
     if (mainCmd === 'help' || mainCmd === '?') {
       newOutput.push({ text: `Available Commands in current mode:`, type: 'success' });
       if (mode === 'user') {
@@ -142,13 +138,11 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       return;
     }
 
-    // Clear
     if (mainCmd === 'clear') {
       setLines([]);
       return;
     }
 
-    // Global EXIT / END
     if (mainCmd === 'exit' || mainCmd === 'quit') {
       if (mode === 'config-if') {
         setMode('config');
@@ -174,7 +168,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       return;
     }
 
-    // ENABLE / DISABLE
     if (mainCmd === 'enable' || mainCmd === 'en') {
       if (mode === 'user') {
         setMode('privileged');
@@ -191,7 +184,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       return;
     }
 
-    // CONFIGURE TERMINAL
     if ((mainCmd === 'configure' && arg1 === 'terminal') || trimmed === 'conf t') {
       if (mode === 'privileged') {
         setMode('config');
@@ -203,7 +195,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       return;
     }
 
-    // HOSTNAME <name>
     if (mainCmd === 'hostname') {
       if (mode === 'config') {
         if (!arg1) {
@@ -228,14 +219,12 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       return;
     }
 
-    // INTERFACE <id>
     if (mainCmd === 'interface' || mainCmd === 'int') {
       if (mode === 'config') {
         const portIdRaw = parts[1];
         if (!portIdRaw) {
           newOutput.push({ text: `% Incomplete command: interface <id> (e.g. Gi0/0 or Fa0/1)`, type: 'error' });
         } else {
-          // Normalize e.g. gi0/0 -> Gi0/0
           const matchIface = device.interfaces.find(
             (i) => i.id.toLowerCase() === portIdRaw.toLowerCase() || i.name.toLowerCase() === portIdRaw.toLowerCase()
           );
@@ -258,7 +247,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       return;
     }
 
-    // IP ADDRESS <ip> <mask>
     if (mainCmd === 'ip' && arg1 === 'address') {
       if (mode === 'config-if' && selectedInterface) {
         if (!arg2 || !arg3) {
@@ -269,8 +257,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
 
           const ipValidation = validateIPv4(newIp, 'IP address');
           const maskValidation = validateSubnetMask(newMask);
-          // Both halves can pass their own format check and still disagree:
-          // a class A address with a class C mask is a wrong configuration.
           const pairValidation = validateIpMaskPair(newIp, newMask);
 
           if (!ipValidation.isValid) {
@@ -300,9 +286,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
               ...device,
               interfaces: updatedInterfaces,
               ipAddress: selectedInterface === device.interfaces[0]?.id ? newIp : device.ipAddress,
-              // The device record mirrors its first interface, so the
-              // properties panel does not show an address with a different
-              // mask than the CLI just wrote.
               subnetMask: selectedInterface === device.interfaces[0]?.id ? newMask : device.subnetMask,
             };
             onUpdateDevice(updated);
@@ -316,7 +299,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       return;
     }
 
-    // IP DEFAULT-GATEWAY <ip>
     if (mainCmd === 'ip' && (arg1 === 'default-gateway' || arg1 === 'default-gw')) {
       if (mode === 'config') {
         if (!arg2) {
@@ -344,7 +326,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       return;
     }
 
-    // NO SHUTDOWN
     if (mainCmd === 'no' && (arg1 === 'shutdown' || arg1 === 'shut')) {
       if (mode === 'config-if' && selectedInterface) {
         const updatedInterfaces = device.interfaces.map((iface) => {
@@ -367,7 +348,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       return;
     }
 
-    // SHUTDOWN
     if (mainCmd === 'shutdown' || mainCmd === 'shut') {
       if (mode === 'config-if' && selectedInterface) {
         const updatedInterfaces = device.interfaces.map((iface) => {
@@ -390,7 +370,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       return;
     }
 
-    // SHOW RUNNING-CONFIG
     if ((mainCmd === 'show' || mainCmd === 'sh') && (arg1 === 'running-config' || arg1 === 'run')) {
       if (mode === 'privileged' || mode === 'config' || mode === 'config-if') {
         const hostname = device.cliConfig?.hostname || device.name;
@@ -444,7 +423,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       return;
     }
 
-    // SHOW IP INTERFACE BRIEF
     if (
       (mainCmd === 'show' || mainCmd === 'sh') &&
       arg1 === 'ip' &&
@@ -477,7 +455,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       return;
     }
 
-    // SHOW VERSION
     if ((mainCmd === 'show' || mainCmd === 'sh') && arg1 === 'version') {
       newOutput.push(
         { text: `Cisco IOS Software, ${device.model} Software (${device.model}-UNIVERSALK9-M)`, type: 'output' },
@@ -494,15 +471,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       return;
     }
 
-    // PING <ip> -- a real ping against the lab, not a canned transcript.
-    //
-    // This used to print `!!!!!` (which in ping's own notation means 100% loss)
-    // immediately followed by "Success rate is 100 percent (5/5) ...". Both
-    // halves were invented and they contradicted each other, so the terminal
-    // could not be trusted to say anything about reachability. It now runs the
-    // same `ping` the backend runs for every other measurement, from this
-    // device's own container, and prints the real replies. With no lab running
-    // there is nothing to ping and it says so rather than inventing an answer.
     if (mainCmd === 'ping') {
       if (!arg1) {
         newOutput.push({ text: `% Incomplete command: ping <IP_ADDRESS>`, type: 'error' });
@@ -519,8 +487,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
 
       pingLabDevice(device.id, pingTarget, Math.min(20, Math.max(1, count)))
         .then((r) => {
-          // Print the command's own output verbatim. Re-rendering it from the
-          // parsed fields is how the terminal and the measurement drift apart.
           const raw = r.output
             .split('\n')
             .map((line) => line.replace(/\r/g, '').trimEnd())
@@ -549,7 +515,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       return;
     }
 
-    // Unknown command
     newOutput.push({
       text: `% Invalid input detected at '^' marker. Type 'help' or '?' for commands.`,
       type: 'error',
@@ -594,7 +559,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
           isMaximized ? 'w-[96vw] h-[92vh]' : 'w-full max-w-4xl h-[650px]'
         }`}
       >
-        {/* Terminal Header */}
         <div
           id="cisco-cli-header"
           className="flex items-center justify-between px-4 py-2.5 bg-panel border-b border-line select-none"
@@ -644,7 +608,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
           </div>
         </div>
 
-        {/* Terminal Body */}
         <div
           id="cisco-cli-output"
           onClick={() => inputRef.current?.focus()}
@@ -667,7 +630,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
             </div>
           ))}
 
-          {/* Active Input Line */}
           <div className="flex items-center space-x-2 pt-1">
             <span className="text-console-accent font-bold whitespace-nowrap font-mono">{getPrompt()}</span>
             <input
@@ -686,7 +648,6 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
           <div ref={bottomRef} />
         </div>
 
-        {/* Quick Helper Bar */}
         <div
           id="cisco-cli-quick-bar"
           className="flex items-center justify-between px-4 py-2 bg-panel/90 border-t border-line text-xs text-ink-muted font-mono"

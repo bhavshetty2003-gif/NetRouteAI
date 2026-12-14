@@ -38,13 +38,6 @@ interface CanvasContextMenuProps {
   onToggleGroup: () => void;
   onSelectAllDevices: () => void;
   hasSelection: boolean;
-  /** Whether an *annotation* (a shape or a text label) is what is selected.
-   *
-   *  Duplicate, Bring Forward, Send Backward and Lock apply to annotations
-   *  only. They used to appear whenever *anything* was selected -- a router,
-   *  say -- and each of them then did nothing, because the handler they call
-   *  needs an annotation id and there was none. A menu entry that is offered
-   *  and then quietly does nothing is worse than one that is not offered. */
   hasAnnotationSelection: boolean;
   isLocked?: boolean;
   isGrouped?: boolean;
@@ -91,7 +84,6 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
 
   if (!position) return null;
 
-  // Ensure menu doesn't overflow viewport boundaries
   const menuWidth = 220;
   const menuHeight = 360;
   const adjustedX = Math.min(position.x, window.innerWidth - menuWidth - 10);
@@ -109,7 +101,6 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
         <Sparkles className="w-3 h-3 text-accent" />
       </div>
 
-      {/* Add Annotations Group */}
       <div className="py-1">
         <button
           onClick={() => {
@@ -180,7 +171,6 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
 
       <div className="h-px bg-panel my-1" />
 
-      {/* Multi-Selection & Devices */}
       <div className="py-1">
         <button
           onClick={() => {
@@ -194,13 +184,10 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
         </button>
       </div>
 
-      {/* Selection Specific Options */}
       {hasSelection && (
         <>
           <div className="h-px bg-panel my-1" />
           <div className="py-1">
-            {/* Annotation-only operations. With a device or a cable selected
-                these have nothing to act on, so they are not offered. */}
             {hasAnnotationSelection && (
               <>
                 <button

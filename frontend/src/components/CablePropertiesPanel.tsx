@@ -5,8 +5,6 @@ import { Cable, X, Activity, Hash } from 'lucide-react';
 interface CablePropertiesPanelProps {
   cable: NetworkCable | null;
   onUpdateCable: (cable: NetworkCable) => void;
-  /** Address the backend has allocated. Shown, not invented: the lab is built
-   *  from exactly these, so the canvas and the routers cannot drift. */
   allocatedSubnet?: string;
   allocatedSourceIp?: string;
   allocatedTargetIp?: string;
@@ -23,9 +21,6 @@ export const CablePropertiesPanel: React.FC<CablePropertiesPanelProps> = ({
 }) => {
   if (!cable) return null;
 
-  // The allocated address wins over anything typed, because the routers are
-  // configured from it. Until a plan has run these are undefined and the panel
-  // says so rather than showing a made-up address.
   const subnet = cable.subnet || allocatedSubnet;
   const mask = cable.subnetMask || allocatedMask;
   const sourceIp = cable.sourceIp || allocatedSourceIp;
@@ -41,7 +36,6 @@ export const CablePropertiesPanel: React.FC<CablePropertiesPanelProps> = ({
 
 
 
-      {/* Allocated addresses, read-only: the lab is configured with these */}
       <div className="mb-4 p-3 bg-sunken rounded-lg border border-line">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-muted uppercase tracking-wider mb-2">
           <Hash className="w-3.5 h-3.5" />
@@ -59,7 +53,6 @@ export const CablePropertiesPanel: React.FC<CablePropertiesPanelProps> = ({
         )}
       </div>
 
-      {/* OSPF area for the two interfaces this link creates */}
       <div className="mb-4">
         <label className="block text-xs font-semibold text-ink-muted uppercase tracking-wider mb-1">
           <div className="flex items-center gap-1.5">
@@ -96,7 +89,6 @@ export const CablePropertiesPanel: React.FC<CablePropertiesPanelProps> = ({
         </div>
       </div>
 
-      {/* Link Cost */}
       <div className="mb-4">
         <label className="block text-xs font-semibold text-ink-muted uppercase tracking-wider mb-1">
           <div className="flex items-center gap-1.5">
@@ -119,7 +111,6 @@ export const CablePropertiesPanel: React.FC<CablePropertiesPanelProps> = ({
         />
       </div>
 
-      {/* Link Status */}
       <div className="mb-4">
         <label className="block text-xs font-semibold text-ink-muted uppercase tracking-wider mb-2">
           Link Status
@@ -148,7 +139,6 @@ export const CablePropertiesPanel: React.FC<CablePropertiesPanelProps> = ({
         </div>
       </div>
 
-      {/* Connection Info */}
       <div className="mt-6 p-3 bg-sunken rounded-lg border border-line">
         <div className="text-xs text-ink-muted space-y-1">
           <p><strong className="text-ink-soft">From:</strong> {cable.fromDeviceId}</p>

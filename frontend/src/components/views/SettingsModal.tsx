@@ -38,16 +38,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <div className="p-5 space-y-4 text-xs">
-          {/* This modal used to have a "Canvas & Rendering" section with two
-              rows: "Interactive Cable Control Handles -- Enabled" and
-              "Packet Glow Aura Shader -- Enabled". Neither was a setting.
-              There were no midpoint bending handles on any cable, so the
-              first described a feature that did not exist; the second
-              described a fixed SVG filter with no switch behind it. Both
-              "Enabled" labels were literals. A panel whose rows are
-              statements rather than controls is not a settings panel, so
-              they are gone rather than dressed up as toggles that do
-              nothing. */}
 
           <div className="space-y-3">
             <h4 className="font-semibold text-accent uppercase tracking-wider text-[11px]">

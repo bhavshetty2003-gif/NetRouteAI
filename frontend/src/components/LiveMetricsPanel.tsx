@@ -25,8 +25,6 @@ interface LiveMetricsPanelProps {
   devices: NetworkDevice[];
   cables: NetworkCable[];
   packets: Packet[];
-  /** Ids the backend allocated on the running lab, so only routers that are
-   *  really in the lab are offered as endpoints. */
   deployedRouterIds?: string[];
 }
 
@@ -46,8 +44,6 @@ const TONE: Record<Reading['tone'], string> = {
   muted: 'text-ink-muted border-line-strong/30 bg-overlay/10',
 };
 
-/** One measured figure, or a dash with a reason. There is no third option: a
- *  number is never shown unless a command produced it. */
 function reading(
   label: string,
   value: number | null | undefined,
@@ -67,8 +63,6 @@ function reading(
 
 const ms = (v: number | null | undefined) => (v === null || v === undefined ? '0' : v.toFixed(2));
 
-/** Real ICMP echo requests sent end to end per measurement. Twelve makes a
- *  single dropped packet read as 8.3% rather than 17%. */
 const PACKET_COUNT = 12;
 
 export const LiveMetricsPanel: React.FC<LiveMetricsPanelProps> = ({
@@ -82,8 +76,6 @@ export const LiveMetricsPanel: React.FC<LiveMetricsPanelProps> = ({
     [devices]
   );
 
-  // Only routers that are both on the canvas and in the running lab can be
-  // measured. Offering anything else produces a request that cannot be answered.
   const measurable = useMemo(() => {
     if (!deployedRouterIds || deployedRouterIds.length === 0) return routers;
     const inLab = new Set(deployedRouterIds.map((id) => id.toUpperCase()));
@@ -100,8 +92,6 @@ export const LiveMetricsPanel: React.FC<LiveMetricsPanelProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [measured, setMeasured] = useState(false);
 
-  // Default to the two ends of the first link, which is a pair the user drew
-  // rather than an arbitrary first-and-last.
   useEffect(() => {
     if (source && destination) return;
     const firstLink = cables[0];
@@ -116,8 +106,6 @@ export const LiveMetricsPanel: React.FC<LiveMetricsPanelProps> = ({
     }
   }, [cables, measurable, source, destination]);
 
-  // Is there a lab to measure at all? Answered separately so the panel can say
-  // "deploy first" instead of reporting a row of zeros.
   useEffect(() => {
     let cancelled = false;
     getLabStatus()
@@ -135,7 +123,6 @@ export const LiveMetricsPanel: React.FC<LiveMetricsPanelProps> = ({
         );
       })
       .catch(() => {
-        /* no deploy record yet: fall back to the status probe above */
       });
     return () => {
       cancelled = true;
@@ -147,15 +134,9 @@ export const LiveMetricsPanel: React.FC<LiveMetricsPanelProps> = ({
     setBusy(true);
     setError(null);
     try {
-      // 12 real ICMP echo requests. Six cannot resolve a loss percentage below
-      // 17%, so a single dropped packet used to read as a sixth of the traffic
-      // lost and anything smaller was impossible to express.
       const result = await getLiveAnalytics(source, destination, 'ospf', PACKET_COUNT);
       setData(result);
       setMeasured(true);
-      // Throughput is sampled on whatever interface carries this pair's traffic,
-      // so it works across several hops -- there is no reason to withhold it for
-      // a non-adjacent pair the way there used to be.
       try {
         const bw = await measureBandwidth(source, destination, 2);
         setThroughput(
@@ -166,7 +147,12 @@ export const LiveMetricsPanel: React.FC<LiveMetricsPanelProps> = ({
               }
             : {
                 mbps: bw.throughput_mbps,
-                basis: `achieved over ${bw.sample_seconds}s from /proc/net/dev counter deltas on ${bw.measured_interface ?? '—'}`,
+                basis:
+                  `median of ${bw.samples ?? 1} × ${bw.sample_seconds}s from /proc/net/dev ` +
+                  `counter deltas on ${bw.measured_interface ?? '—'}` +
+                  (bw.throughput_min_mbps != null && bw.throughput_max_mbps != null
+                    ? ` (${bw.throughput_min_mbps}–${bw.throughput_max_mbps} Mbps per sample)`
+                    : ''),
               }
         );
       } catch (bwErr) {
@@ -174,8 +160,6 @@ export const LiveMetricsPanel: React.FC<LiveMetricsPanelProps> = ({
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-      // The readings on screen were measured before this failure. Leaving them
-      // up would present a stale figure as a current one.
       setData(null);
       setThroughput(null);
       setMeasured(false);
@@ -199,15 +183,23 @@ export const LiveMetricsPanel: React.FC<LiveMetricsPanelProps> = ({
             : '')
         : undefined),
     reading('Hop Count', e2e?.hop_count ?? null, LinkIcon, ''),
-    reading('Path Cost', ospf?.computed?.total_cost ?? null, BarChart3, ''),
+    reading(
+      'Path Cost',
+      ospf?.computed?.least_cost ?? ospf?.computed?.total_cost ?? null,
+      BarChart3,
+      '',
+      'accent',
+      ospf?.computed?.least_cost != null && ospf?.computed?.total_cost != null
+        ? ospf.computed.least_cost === ospf.computed.total_cost
+          ? 'least cost (Dijkstra over live ip ospf costs); the live path is that path'
+          : `least cost by Dijkstra over live ip ospf costs; the live path costs ${ospf.computed.total_cost}`
+        : 'sum of the live ip ospf costs on the path'
+    ),
     reading('Min Link Speed', ospf?.computed?.bandwidth ?? null, Wifi, ' Mbps', 'accent',
       ospf?.computed?.bandwidth_basis),
     reading('Throughput', throughput?.mbps ?? null, Gauge, ' Mbps', 'accent', throughput?.basis),
   ];
 
-  // Animation counters are about the packet drawing on the canvas, not about
-  // the network. They are counted here and labelled as such rather than mixed
-  // in with the measured figures above.
   const sent = packets.length;
   const delivered = packets.filter((p) => p.status === 'success').length;
   const dropped = packets.filter((p) => p.status === 'dropped' || p.status === 'failed').length;
@@ -340,8 +332,6 @@ export const LiveMetricsPanel: React.FC<LiveMetricsPanelProps> = ({
         </div>
       )}
 
-      {/* Canvas animation, counted separately so it is never read as a
-          measurement of the network. */}
       <div className="mt-4 pt-3 border-t border-line">
         <h3 className="text-xs font-semibold text-ink-muted uppercase tracking-wider mb-2">
           Canvas animation

@@ -32,10 +32,13 @@ import {
   OspfAreaPreview,
   OspfAreaRouter,
   RouteReport,
+  ROUTING_METHOD_LABELS,
   RoutingMethod,
   TrafficGenerator,
   applyImpairment,
   collectDataset,
+  DatasetStats,
+  getDatasetStats,
   getDeployState,
   getLabStatus,
   getLabReachability,
@@ -49,10 +52,12 @@ import {
   setRoutingMethod,
   setTraffic,
 } from '../../utils/api';
+import {
+  forgetMeasuredForwarding,
+  recordMeasuredForwarding,
+} from '../../utils/forwardingStore';
 import { NetworkCable, NetworkDevice } from '../../types/network';
 
-/** Format a millisecond figure without pretending to more precision than a
- *  lab container can deliver. Sub-millisecond hops are normal on a /29 link. */
 function ms(value: number | null | undefined, digits = 3): string {
   if (value === null || value === undefined) return '—';
   if (value === 0) return '0';
@@ -72,12 +77,6 @@ function ago(epochSeconds: number | null | undefined): string {
   return `${Math.round(seconds / 60)}m ago`;
 }
 
-/** Name the link a convergence measurement broke.
- *
- *  The field is optional in the payload: a measurement that failed before it
- *  picked a link has no link to name, and reading `link.container` on it threw
- *  inside the render -- which unmounted the whole view, error boundary or no
- *  error boundary. */
 function convergenceLinkLabel(result: ConvergenceResult): string {
   const link = result.link;
   if (!link || (!link.container && !link.interface)) return 'unknown link';
@@ -94,6 +93,11 @@ const METHODS: Array<{ key: RoutingMethod; label: string; hint: string }> = [
     key: 'ai',
     label: 'AI / Random Forest',
     hint: 'model-ranked best path',
+  },
+  {
+    key: 'dqn',
+    label: 'AI / DQN',
+    hint: 'neural Q-network selection',
   },
 ];
 
@@ -121,25 +125,14 @@ function PathChain({ path, highlight }: { path: string[]; highlight: string }) {
   );
 }
 
-/**
- * Live telemetry for the running Docker/FRR lab, scoped to the drawn topology.
- *
- * Every figure on this page is a measurement of the topology on the designer
- * canvas. The routers offered as endpoints are the ones present in *both* the
- * canvas and the running lab, and when the running lab was built from something
- * other than this canvas the page refuses to render at all rather than report
- * real numbers for the wrong network. Measurement always comes from the lab over
- * the API; the canvas decides what may be measured and whether the result is
- * allowed to be shown.
- */
 export const AnalyticsView: React.FC<{
   devices: NetworkDevice[];
   cables: NetworkCable[];
-  /** Switch to the designer, where the running lab is built from the canvas. */
   onOpenDesigner?: () => void;
 }> = ({ devices, cables, onOpenDesigner }) => {
   const [lab, setLab] = useState<LabStatus | null>(null);
   const [labError, setLabError] = useState<string | null>(null);
+  const [datasetStats, setDatasetStats] = useState<DatasetStats | null>(null);
   const [deployState, setDeployState] = useState<DeployState | null>(null);
   const [deployChecked, setDeployChecked] = useState(false);
   const [live, setLive] = useState<LiveAnalytics | null>(null);
@@ -152,9 +145,6 @@ export const AnalyticsView: React.FC<{
   const [method, setMethod] = useState<RoutingMethod>('ospf');
 
   const [busy, setBusy] = useState(false);
-  /** True only while a run the user asked for is in flight. The page also
-   *  re-measures on its own every minute; that background run refreshes the
-   *  figures but must not make the button look like it was pressed. */
   const [manualBusy, setManualBusy] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [reachedLab, setReachedLab] = useState(false);
@@ -162,15 +152,10 @@ export const AnalyticsView: React.FC<{
   const [reachabilityError, setReachabilityError] = useState<string | null>(null);
   const [steering, setSteering] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  /** Convergence is a deliberate, destructive measurement: it takes a link
-   *  down. It therefore has its own button and its own state, and it never
-   *  rides along with the ordinary measurement. */
   const [convergenceBusy, setConvergenceBusy] = useState(false);
   const [convergenceError, setConvergenceError] = useState<string | null>(null);
   const [throughputError, setThroughputError] = useState<string | null>(null);
 
-  // Routers drawn on the canvas. This is what scopes the page: with none, there
-  // is no topology to report on and the lab's own figures are not shown.
   const topologyRouters = useMemo(
     () => devices.filter((d) => d.type === 'router'),
     [devices]
@@ -181,9 +166,6 @@ export const AnalyticsView: React.FC<{
     [topologyRouters]
   );
 
-  // Endpoints are the routers that exist in the live lab *and* on the canvas:
-  // a canvas-only router has nothing to measure, and a lab-only router is not
-  // part of the network the user is looking at.
   const routerIds = useMemo(
     () =>
       lab?.devices
@@ -192,18 +174,7 @@ export const AnalyticsView: React.FC<{
     [lab, topologyRouterIds]
   );
 
-  /** Whether the running lab was built from this canvas, and if not, how.
-   *
-   *  The lab on this machine is one shared lab: whoever deployed last decided
-   *  what every analytics page reports. The endpoint filter hides the routers
-   *  that do not overlap, but the ones that *do* overlap still measure fine, so
-   *  a stale plan for a larger drawn topology would read as a valid report for
-   *  a smaller canvas. Comparing the deployed plan with the canvas is the only
-   *  thing that notices -- and because every figure can be real and still
-   *  describe the wrong network, a non-null result blocks the page entirely. */
   const drift = useMemo<{ detail: string } | null>(() => {
-    // Not loaded yet (or the state endpoint failed): say nothing rather than
-    // guess at either answer.
     if (!deployState) return null;
     if (deployState.source !== 'designer' || !deployState.plan) {
       return {
@@ -211,12 +182,6 @@ export const AnalyticsView: React.FC<{
           'No lab has been built from this canvas, so the measurements come from whatever containers are running on this machine.',
       };
     }
-    // Compare the same view of the canvas the deploy payload sends. Topology is
-    // not enough: a cost or an area changed on the canvas since the last deploy
-    // leaves the same routers and links but a different network, and the lab's
-    // measured path would then be reported as if it were this canvas's. So the
-    // signature carries cost and area too, both normalised exactly as
-    // `buildDeployPayload` normalises them.
     const areaById = new Map(
       topologyRouters.map((d) => [d.id.toUpperCase(), d.ospfArea ?? 0] as const)
     );
@@ -281,13 +246,8 @@ export const AnalyticsView: React.FC<{
     };
   }, [deployState, topologyRouters, cables]);
 
-  // Analytics measures the running lab only when it is known to be this canvas.
-  // While the deploy state is still unknown, or when it names a different
-  // network, the page must not probe it: the reachability sweep alone is the
-  // whole pair matrix, and a measurement of the wrong lab is worse than none.
   const scopeReady = deployChecked && drift === null;
 
-  /** Load lab topology + dataset facts. Safe to call repeatedly. */
   const loadLab = useCallback(async () => {
     try {
       const status = await getLabStatus();
@@ -297,29 +257,22 @@ export const AnalyticsView: React.FC<{
       setLab(null);
       setLabError(error instanceof Error ? error.message : String(error));
     } finally {
-      // Settle the loading state on failure too, otherwise an unreachable
-      // backend leaves the page spinning forever instead of showing the error
-      // and the retry button.
       setReachedLab(true);
     }
-    // What the lab was built from. Analytics may only report this canvas, so
-    // this has to be known before any figure is rendered rather than arriving a
-    // frame later and retroactively invalidating it.
     try {
       setDeployState(await getDeployState());
     } catch {
       setDeployState(null);
     }
     setDeployChecked(true);
+    try {
+      setDatasetStats(await getDatasetStats());
+    } catch {
+      setDatasetStats(null);
+    }
   }, []);
 
-  /** Probe every pair once and remember the answers. The sweep is expensive
-   *  (a ping per pair over the whole device matrix), so it runs on load and
-   *  after a lab change rather than alongside every measurement. */
   const refreshReachability = useCallback(async () => {
-    // Probe the whole matrix, not a prefix of it. With a 60-pair cap the sweep
-    // stopped before reaching later device pairs, so the reachability hints were
-    // silently absent for pairs that had never been tested.
     try {
       const r = await getLabReachability(400);
       const map: Record<string, Record<string, boolean>> = {};
@@ -333,28 +286,17 @@ export const AnalyticsView: React.FC<{
       setReachabilityError(null);
     } catch (error) {
       setReachability({});
-      // A failed sweep is not "nothing is reachable" -- it is an unanswered
-      // question, and the page must say so rather than let the hint under the
-      // selects silently disappear.
       setReachabilityError(error instanceof Error ? error.message : String(error));
     }
   }, []);
 
   useEffect(() => {
-    // Nothing to measure with no routers on the canvas, and the reachability
-    // sweep is expensive (a ping per pair over the whole device matrix), so it
-    // is not run at all in that state.
     if (!hasTopologyRouters) return;
     loadLab();
-    // The pair sweep only means something for a lab that is this canvas, so it
-    // waits until the scope is confirmed.
     if (!scopeReady) return;
     refreshReachability();
   }, [loadLab, refreshReachability, hasTopologyRouters, scopeReady]);
 
-  // Keep the source and destination valid whenever the selectable set changes
-  // (a topology edit, a lab restart, or a different pair of overlapping
-  // routers). Both must name distinct routers or there is nothing to measure.
   useEffect(() => {
     if (routerIds.length === 0) return;
     const nextSource = routerIds.includes(source) ? source : routerIds[0];
@@ -364,14 +306,8 @@ export const AnalyticsView: React.FC<{
     }
   }, [routerIds, source, destination]);
 
-  // Monotonic run id. The minute refresh, the auto refresh and a manual click
-  // can all overlap, and without this an older response landing last would
-  // silently replace a newer one — showing the pair or method the user had
-  // already changed away from. A run that finds itself superseded writes
-  // nothing at all.
   const runSeq = useRef(0);
 
-  /** Front-to-front latency samples, so the trend is visible rather than implied. */
   const history = useRef<Array<{ at: number; latency: number | null }>>([]);
   const [trend, setTrend] = useState<Array<{ at: number; latency: number | null }>>([]);
 
@@ -382,23 +318,29 @@ export const AnalyticsView: React.FC<{
     if (manual) setManualBusy(true);
     setRunError(null);
     try {
-      // The comparison call measures the pair; it does not take a link down,
-      // so convergence is not part of it. The two are separate measurements
-      // with separate endpoints, and conflating them made the page claim a
-      // convergence figure it never asked for.
       const result = await getLiveAnalytics(source, destination, method);
       if (seq !== runSeq.current) return;
       setLive(result);
+
+      if (result.path_taken_complete !== false && result.path_taken.length >= 2) {
+        recordMeasuredForwarding({
+          source,
+          destination,
+          method: result.forwarding_method,
+          path: result.path_taken,
+        });
+      } else {
+        forgetMeasuredForwarding(source, destination);
+      }
     } catch (error) {
       if (seq !== runSeq.current) return;
       setRunError(error instanceof Error ? error.message : String(error));
-      // The figures on screen were measured before this failure. Leaving them
-      // up would present a stale reading as if it were current, so they go.
       setLive(null);
       setThroughput(null);
       setConvergence(null);
       history.current = [];
       setTrend([]);
+      forgetMeasuredForwarding(source, destination);
     } finally {
       if (seq === runSeq.current) {
         setBusy(false);
@@ -407,11 +349,6 @@ export const AnalyticsView: React.FC<{
     }
   }, [lab?.online, source, destination, method]);
 
-  /** Measure how long the network takes to recover from a link failure.
-   *
-   *  This is a separate measurement because it is destructive: it takes the
-   *  link down for up to a minute and then puts it back. Folding it into the
-   *  ordinary comparison would change the network the comparison measured. */
   const runConvergence = useCallback(async () => {
     if (!lab?.online || !source || !destination || source === destination) return;
     setConvergenceBusy(true);
@@ -420,8 +357,6 @@ export const AnalyticsView: React.FC<{
     try {
       const result = await measureConvergence(source, destination);
       setConvergence(result);
-      // The backend reports a failed measurement inside a 200 body as well as
-      // by refusing; either way the reason belongs on screen.
       if (result.error) setConvergenceError(result.error);
     } catch (error) {
       setConvergenceError(error instanceof Error ? error.message : String(error));
@@ -430,7 +365,6 @@ export const AnalyticsView: React.FC<{
     }
   }, [lab?.online, source, destination]);
 
-  /** Install or drop the static routes that make the selected method real. */
   const applyMethod = useCallback(
     async (apply: boolean) => {
       setSteering(true);
@@ -440,8 +374,6 @@ export const AnalyticsView: React.FC<{
         setNote(
           result.commands?.length ? `${result.message} (${result.commands.join('; ')})` : result.message
         );
-        // Re-measure rather than optimistically flipping local state: the page
-        // should only claim a method is in effect once a traceroute confirms it.
         await run(true);
       } catch (error) {
         setRunError(error instanceof Error ? error.message : String(error));
@@ -452,51 +384,33 @@ export const AnalyticsView: React.FC<{
     [source, destination, method, run]
   );
 
-  // Measure whenever the pair or the selected method changes, so the panel always
-  // describes what the lab is being asked to do right now.
   useEffect(() => {
     if (hasTopologyRouters && scopeReady && lab?.online && source && source !== destination) run();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasTopologyRouters, scopeReady, lab?.online, source, destination, method]);
 
-  // Throughput is a separate probe: it drives real traffic and samples the
-  // interface byte counters, so it is not folded into the comparison call.
   const runThroughput = useCallback(async () => {
-    // Measure the pair actually being analysed. This used to substitute the
-    // source's nearest transit neighbour, so the throughput shown sat next to a
-    // latency, loss and hop count for a different destination entirely.
     try {
       setThroughput(await measureBandwidth(source, destination, 2));
       setThroughputError(null);
     } catch (error) {
       setThroughput(null);
-      // "—" with no explanation reads as "not measured yet" forever. The
-      // reason the probe failed belongs on the card.
       setThroughputError(error instanceof Error ? error.message : String(error));
     }
   }, [source, destination]);
 
   useEffect(() => {
-    // The pair has to exist. Without this the probe fired the moment the lab
-    // was known to be online — before the source and destination had been
-    // chosen — and asked the backend to measure a pair whose names were the
-    // empty string, which came back as a 503 and put an error on the card.
     if (!hasTopologyRouters || !scopeReady || !lab?.online) return;
     if (!source || !destination || source === destination) return;
     runThroughput();
   }, [hasTopologyRouters, scopeReady, lab?.online, source, destination, runThroughput]);
 
-  // Refresh once a minute so the path chain, interface counters and the
-  // trained-model figures stay current instead of freezing at page load. This
-  // is a background run: it updates the numbers without making the button look
-  // like it was pressed.
   useEffect(() => {
     if (!hasTopologyRouters || !scopeReady || !lab?.online) return;
     const timer = setInterval(() => run(), 60000);
     return () => clearInterval(timer);
   }, [hasTopologyRouters, scopeReady, lab?.online, run]);
 
-  // Auto refresh on top of that, for watching an impairment take effect.
   useEffect(() => {
     if (!autoRefresh || !hasTopologyRouters || !scopeReady || !lab?.online) return;
     const timer = setInterval(() => run(), 15000);
@@ -512,11 +426,6 @@ export const AnalyticsView: React.FC<{
     setTrend([...history.current]);
   }, [live]);
 
-  // The figures on screen describe the previous selection until the new run
-  // lands, which takes seconds. Clearing them is what stops a latency
-  // measured for one pair appearing under another; the trend resets with them
-  // because mixing two pairs in one line would show movement that never
-  // happened on either.
   useEffect(() => {
     setLive(null);
     setThroughput(null);
@@ -531,67 +440,36 @@ export const AnalyticsView: React.FC<{
   const e2e = live?.end_to_end;
   const measured = e2e?.reachable === true;
 
-  /** Reachability of the current pair from the lab sweep, when it was probed.
-   *
-   *  The sweep answers for a pair only after it has probed it, so this is
-   *  either "the pair was probed and did/didn't answer" or "the pair has not
-   *  been probed yet" -- in which case nothing is claimed at all. */
   const pairState = (() => {
     const row = reachability[source];
     if (!row || !(destination in row)) return null;
     return { reachable: row[destination] === true };
   })();
 
-  // The two selects must never offer the same router: a source equal to the
-  // destination is a pair with nothing to measure, so letting it be chosen is
-  // an input that clashes with itself.
   const sourceOptions =
     routerIds.length > 1 ? routerIds.filter((id) => id !== destination) : routerIds;
   const destinationOptions =
     routerIds.length > 1 ? routerIds.filter((id) => id !== source) : routerIds;
 
-  // The traced path is the ground truth for "where do packets actually go" --
-  // but only when every hop answered. With a gap the chain is unknown, so it is
-  // not rendered as a path at all rather than as a shorter, wrong one.
   const walked = live?.path_taken ?? [];
   const tracedComplete = live ? live.path_taken_complete !== false : true;
   const tracedHops = e2e?.hops ?? [];
 
   const activeReport: RouteReport | undefined = live ? live[method] : undefined;
 
-  /** The links of the *selected* method's path -- not necessarily OSPF's. The
-   *  old name said "ospf" while carrying whichever path was selected, which
-   *  made the interface table describe a different path from the one the
-   *  heading named. */
   const activeLinks = activeReport?.links ?? [];
 
-  // The steer plan and in-effect flag describe `live.active_method`. If the user
-  // has since picked a different method, deriving them from `active` alone would
-  // enable or disable the button for the wrong path.
-  // The steer plan describes `live.active_method`. Until a re-measure for the
-  // newly selected method lands, the plan is unknown -- so treat "unknown" as
-  // steerable and let the backend refuse with a reason, rather than showing a
-  // dead button with no explanation.
   const steerForSelection =
     live?.active.method === method ? live.active.steer : undefined;
   const steerable = steerForSelection ? steerForSelection.applicable : true;
   const methodAlreadyInEffect = live?.path_taken_matches?.[method] === true;
-  // Reverting is only meaningful while a static route is pinning this pair.
-  // Keyed off what the routers are actually forwarding, not off the current
-  // selection: steering to AI and then selecting OSPF leaves the AI path in
-  // effect until something removes it, and the button that does that has to
-  // stay available in exactly that state.
   const somethingInjected =
     live?.forwarding_method === 'ai' ||
-    // Only read a mismatch when the traced path is fully known: an unanswered
-    // hop leaves every match false, which would offer a revert for a pair
-    // nothing has been injected into.
     (live?.path_taken_complete !== false && live?.path_taken_matches?.ospf === false);
   const queueDrops = activeLinks.reduce((sum, l) => sum + (l.qdisc_drops || 0), 0);
   const interfaceErrors = activeLinks.reduce((sum, l) => sum + (l.errors || 0), 0);
   const pathBandwidth = activeReport?.computed.bandwidth ?? null;
 
-  // ---------------------------------------------------------------- render
 
   if (!hasTopologyRouters) {
     return (
@@ -650,11 +528,6 @@ export const AnalyticsView: React.FC<{
     );
   }
 
-  // The lab is up but it was built from a different network. Every figure would
-  // be a real measurement of the wrong topology, so none is shown: the page
-  // reports this canvas and only this canvas. This comes before the overlap
-  // check because a lab built from something else is the reason there may be
-  // no overlap at all, and rebuilding the lab is the fix for both.
   if (drift) {
     const labRouters = lab.devices.filter((d) => d.type === 'router').map((d) => d.id);
     return (
@@ -687,9 +560,6 @@ export const AnalyticsView: React.FC<{
     );
   }
 
-  // The lab is up and was built from this canvas, but none of the canvas routers
-  // are actually running. Saying so beats silently listing lab routers the user
-  // never drew.
   if (routerIds.length === 0) {
     const labRouters = lab.devices.filter((d) => d.type === 'router').map((d) => d.id);
     return (
@@ -720,7 +590,6 @@ export const AnalyticsView: React.FC<{
 
   return (
     <div id="analytics-view-root" className="flex-1 h-full bg-base overflow-y-auto p-6 space-y-6 select-none">
-      {/* ------------------------------------------------------------ header */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-line pb-4">
         <div className="flex items-start gap-3">
           <div className="p-2.5 rounded-xl bg-accent-soft border border-accent">
@@ -805,7 +674,6 @@ export const AnalyticsView: React.FC<{
         </div>
       </div>
 
-      {/* ------------------------------------------ routing method selector */}
       <div className="card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -866,9 +734,6 @@ export const AnalyticsView: React.FC<{
                     {m.label}
                   </span>
                   {matches !== undefined &&
-                    // With an unanswered hop in the trace, neither a match nor a
-                    // mismatch can be claimed. Saying "not forwarding" there
-                    // would report a routing difference that was never observed.
                     (live?.path_taken_complete === false ? (
                       <span className="pill-faint" title="A hop in the traceroute went unanswered, so the path the packet walked is not fully known">
                         unverified
@@ -882,7 +747,7 @@ export const AnalyticsView: React.FC<{
                 <p className="text-[10px] font-mono text-ink-muted mt-1">{m.hint}</p>
                 {live && (
                   <p className="text-[10px] font-mono text-ink-soft mt-1 truncate">
-                    {(live[m.key].path ?? []).join(' → ') || 'no path'}
+                    {(live[m.key]?.path ?? []).join(' → ') || 'no path'}
                   </p>
                 )}
               </button>
@@ -934,7 +799,6 @@ export const AnalyticsView: React.FC<{
 
       {live && (
         <>
-          {/* ------------------------------------------------ reachability */}
           {!measured && (
             <div className="flex items-start gap-2 rounded-xl bg-warn-soft border border-warn p-4 text-sm">
               <Info className="w-4 h-4 text-warn shrink-0 mt-0.5" />
@@ -952,7 +816,6 @@ export const AnalyticsView: React.FC<{
             </div>
           )}
 
-          {/* ------------------------------------------ the traced packet path */}
           <div className="card p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-base font-bold text-ink flex items-center gap-2">
@@ -996,7 +859,7 @@ export const AnalyticsView: React.FC<{
                           </td>
                           <td>
                             {hop.device &&
-                            METHODS.some((m) => live?.[m.key].path.includes(hop.device as string)) ? (
+                            METHODS.some((m) => live?.[m.key]?.path.includes(hop.device as string)) ? (
                               <span className="pill-ok">on path</span>
                             ) : (
                               <span className="pill-faint">—</span>
@@ -1008,6 +871,21 @@ export const AnalyticsView: React.FC<{
                   </table>
                 </div>
               </>
+            )}
+
+            {tracedComplete && walked.length >= 2 && (
+              <p className="text-[11px] font-mono text-ink-muted">
+                The designer's packet animation follows this path
+                {live?.forwarding_method
+                  ? ` — ${ROUTING_METHOD_LABELS[live.forwarding_method]} is what the routers are forwarding.`
+                  : ' — it matches neither candidate exactly.'}
+              </p>
+            )}
+            {!tracedComplete && (
+              <p className="text-[11px] font-mono text-warn">
+                The trace has a gap, so the designer keeps its shortest-hop preview instead of
+                tracing a path nobody measured.
+              </p>
             )}
 
             {live && (
@@ -1043,7 +921,6 @@ export const AnalyticsView: React.FC<{
             )}
           </div>
 
-          {/* --------------------------------------------- 6 core parameters */}
           <div className="space-y-3">
             <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-ink-muted flex items-center gap-1.5">
               <Activity className="w-3.5 h-3.5" />
@@ -1094,7 +971,10 @@ export const AnalyticsView: React.FC<{
                   throughput
                     ? throughput.reachable === false
                       ? throughput.note ?? '0 Mbps — no byte delta measured'
-                      : `${(throughput.rx_bytes / 1e6).toFixed(2)} MB in / ${(throughput.tx_bytes / 1e6).toFixed(2)} MB out over ${throughput.sample_seconds}s on ${throughput.container}`
+                      : `${(throughput.rx_bytes / 1e6).toFixed(2)} MB in / ${(throughput.tx_bytes / 1e6).toFixed(2)} MB out — median of ${throughput.samples ?? 1} × ${throughput.sample_seconds}s samples on ${throughput.container}` +
+                        (throughput.throughput_min_mbps != null && throughput.throughput_max_mbps != null
+                          ? ` (${throughput.throughput_min_mbps}–${throughput.throughput_max_mbps} Mbps per sample)`
+                          : '')
                     : throughputError
                       ? throughputError
                       : 'Run a throughput probe to populate'
@@ -1124,7 +1004,9 @@ export const AnalyticsView: React.FC<{
                           : convergence.alternate_path_exists === false
                             ? 'no alternate route'
                             : convergence.detected
-                              ? 'recovered'
+                              ? convergence.failure_detected_ms != null
+                                ? `noticed after ${(convergence.failure_detected_ms / 1000).toFixed(1)} s, recovered ${((convergence.recovery_from_failure_ms ?? 0) / 1000).toFixed(1)} s later`
+                                : 'recovered'
                               : 'no recovery within timeout'
                       }`
                     : convergenceError
@@ -1160,7 +1042,6 @@ export const AnalyticsView: React.FC<{
             </div>
           </div>
 
-          {/* ------------------------------------------ OSPF vs AI comparison */}
           <div className="card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
               <div className="flex items-center gap-2.5">
@@ -1172,9 +1053,6 @@ export const AnalyticsView: React.FC<{
                   <p className="text-xs text-ink-muted font-mono">
                     {live.model} &middot; confidence {live.confidence}%
                   </p>
-                  {/* The model's name is not enough: the page must say what the
-                      score was actually computed from, or a figure derived
-                      from a heuristic reads as a trained model's output. */}
                   <p className="text-[10px] text-ink-faint font-mono mt-0.5">
                     basis: {live.training_basis}
                   </p>
@@ -1224,6 +1102,16 @@ export const AnalyticsView: React.FC<{
                 selected={method === 'ai'}
                 forwarding={live.path_taken_matches?.ai === true}
               />
+              {live.dqn && (
+                <RouteCard
+                  title="AI (DQN selection)"
+                  tone="accent"
+                  report={live.dqn}
+                  segments={live.dqn.segments}
+                  selected={method === 'dqn'}
+                  forwarding={live.path_taken_matches?.dqn === true}
+                />
+              )}
             </div>
 
             <div className="overflow-x-auto">
@@ -1233,6 +1121,7 @@ export const AnalyticsView: React.FC<{
                     <th>Parameter</th>
                     <th>OSPF</th>
                     <th>AI</th>
+                    <th>DQN</th>
                     <th>Better</th>
                     <th>Why</th>
                   </tr>
@@ -1243,10 +1132,11 @@ export const AnalyticsView: React.FC<{
                       <td className="font-semibold text-ink">{row.parameter}</td>
                       <td className="font-mono">{row.ospf}</td>
                       <td className="font-mono">{row.ai}</td>
+                      <td className="font-mono">{row.dqn ?? '—'}</td>
                       <td>
                         <span
                           className={
-                            row.winner === 'ai'
+                            row.winner === 'ai' || row.winner === 'dqn'
                               ? 'pill-ok'
                               : row.winner === 'ospf'
                                 ? 'pill-warn'
@@ -1256,10 +1146,6 @@ export const AnalyticsView: React.FC<{
                           {row.winner === 'tie' ? 'tie' : row.winner === 'n/a' ? 'n/a' : row.winner}
                         </span>
                       </td>
-                      {/* Why the verdict came out the way it did. Without this the
-                          table asserted a winner on a difference smaller than the
-                          measurement's own spread, and gave no way to tell a real
-                          result from noise. */}
                       <td className="text-[11px] text-ink-muted font-mono">
                         {row.detail ?? '—'}
                       </td>
@@ -1270,7 +1156,6 @@ export const AnalyticsView: React.FC<{
             </div>
           </div>
 
-          {/* ------------------------------------------ per-link interface stats */}
           <div className="card p-5 space-y-3">
             <h3 className="text-base font-bold text-ink flex items-center gap-2">
               <Link2 className="w-4 h-4 text-accent" />
@@ -1336,15 +1221,11 @@ export const AnalyticsView: React.FC<{
             </div>
           </div>
 
-          {/* ------------------------------------------------- AI path ranking */}
           <div className="card p-5 space-y-3">
             <h3 className="text-base font-bold text-ink flex items-center gap-2">
               <Cpu className="w-4 h-4 text-ai" />
               Candidate paths scored by {live.model}
             </h3>
-            {/* These are estimates from the graph, not readings from a wire.
-                Only the chosen path is measured; saying so is what keeps the
-                list from reading as six measured paths. */}
             <p className="text-[11px] text-ink-muted font-mono leading-relaxed">
               Estimated from {live.ai_ranking_basis}. Only the chosen path is
               measured on the wire; the rest are model estimates.
@@ -1380,19 +1261,71 @@ export const AnalyticsView: React.FC<{
         </>
       )}
 
-      {/* -------------------------------------------------------- OSPF areas */}
+        {datasetStats && (datasetStats.rf_evaluation || datasetStats.dqn_evaluation) && (
+          <div className="bg-panel border border-line rounded-xl p-4 space-y-3">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+              Held-out model accuracy
+            </span>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {(['rf_evaluation', 'dqn_evaluation'] as const).map((key) => {
+                const ev = datasetStats[key];
+                if (!ev) return null;
+                return (
+                  <div key={key} className="rounded-lg border border-line p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-ink">
+                        {key === 'rf_evaluation' ? 'Random Forest' : 'DQN Q-network'}
+                      </span>
+                      <span className="font-mono text-lg font-bold text-accent">
+                        {ev.available && ev.accuracy_percent !== undefined
+                          ? `${ev.accuracy_percent.toFixed(2)}%`
+                          : 'n/a'}
+                      </span>
+                    </div>
+                    {ev.available && ev.confusion_matrix ? (
+                      <div className="overflow-x-auto">
+                        <table className="data-table text-[10px]">
+                          <thead>
+                            <tr>
+                              <th className="text-left">True \ Predicted</th>
+                              {ev.confusion_matrix.labels.map((label) => (
+                                <th key={label}>{label}</th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {ev.confusion_matrix.matrix.map((row, i) => (
+                              <tr key={ev.confusion_matrix!.labels[i]}>
+                                <td className="font-semibold">{ev.confusion_matrix!.labels[i]}</td>
+                                {row.map((v, j) => (
+                                  <td key={j} className="font-mono text-center">{v}</td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                        <p className="text-[10px] text-ink-faint font-mono mt-1">
+                          {ev.measured_rows} measured rows · {ev.train_rows} train · {ev.test_rows} held out · {ev.split}
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-[10px] text-ink-muted font-mono">{ev.reason ?? 'not available'}</p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+
       {lab && <OspfAreas routerIds={routerIds} onChanged={run} />}
 
-      {/* ------------------------------------------------------ lab controls */}
       {lab && (
         <LabControls
           lab={lab}
           routerIds={routerIds}
           onChanged={() => {
-            // A link state or impairment change invalidates everything
-            // measured before it: re-read the lab, re-measure the pair, and
-            // re-sweep reachability so the hint under the selects stops
-            // describing the network as it was a moment ago.
             loadLab();
             run();
             refreshReachability();
@@ -1404,20 +1337,10 @@ export const AnalyticsView: React.FC<{
   );
 };
 
-/* ------------------------------------------------------------------ pieces */
-
-/**
- * OSPF areas across the live lab, read from each router's OSPF process.
- *
- * Area 0 is the backbone and is shown as such rather than as a value to pick.
- * Changing an interface's area genuinely re-floods the area, so a change is
- * previewed -- with the pairs it puts at risk -- and only then applied.
- */
 function OspfAreas({
   routerIds,
   onChanged,
 }: {
-  /** Routers to show: the drawn topology's routers that are present in the lab. */
   routerIds: string[];
   onChanged: () => void;
 }) {
@@ -1437,8 +1360,6 @@ function OspfAreas({
       setInventory(data);
       setError(null);
     } catch (err) {
-      // Keep the last good inventory rather than blanking the panel: a single
-      // failed re-read should not look like the lab went away.
       setError(err instanceof Error ? err.message : String(err));
     }
   }, []);
@@ -1447,8 +1368,6 @@ function OspfAreas({
     load();
   }, [load]);
 
-  // Only the routers this page is scoped to. The inventory is lab-wide, so it
-  // is filtered here rather than shown wholesale.
   const routers = useMemo(
     () => inventory?.routers.filter((r) => routerIds.includes(r.device)) ?? [],
     [inventory, routerIds]
@@ -1458,8 +1377,6 @@ function OspfAreas({
     routers.find((r) => r.device === device) ?? null;
   const selectedIface = router?.interfaces.find((i) => i.interface === iface) ?? null;
 
-  // Default the pickers to the first router and its first interface once the
-  // inventory arrives, and keep them valid across a reload.
   useEffect(() => {
     if (!routers.length) return;
     if (!routers.some((r) => r.device === device)) {
@@ -1472,15 +1389,12 @@ function OspfAreas({
     }
   }, [routers, device, iface]);
 
-  // The suggested target is the first non-backbone area this lab already runs,
-  // so the default is a real area rather than an invented one.
   useEffect(() => {
     if (target || !inventory?.areas.length) return;
     const first = inventory.areas.find((a) => a !== inventory.backbone_area);
     setTarget(first === undefined ? '1' : String(first));
   }, [inventory, target]);
 
-  /** Run a preview or an apply, then re-read the live areas on success. */
   const guard = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
     try {
@@ -1532,7 +1446,6 @@ function OspfAreas({
         </button>
       </div>
 
-      {/* ------------------------------------------------------- per-router */}
       <div className="overflow-x-auto">
         <table className="data-table w-full text-xs">
           <thead>
@@ -1566,7 +1479,6 @@ function OspfAreas({
         </table>
       </div>
 
-      {/* ------------------------------------------------------- area editor */}
       <div className="bg-panel border border-line rounded-xl p-4 space-y-3">
         <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
           Move an interface to another area
@@ -1627,8 +1539,6 @@ function OspfAreas({
             onClick={() =>
               guard('preview', async () => {
                 const p = await setOspfArea(device, iface, target, true);
-                // The backend returns one shape or the other; a preview that
-                // came back applied would mean the two calls were crossed.
                 if (p.preview) {
                   setPreview(p);
                   setResult(null);
@@ -1652,7 +1562,6 @@ function OspfAreas({
           </p>
         )}
 
-        {/* --------------------------------------------------------- preview */}
         {preview && (
           <div className="border border-warn rounded-xl p-3 space-y-2">
             <p className="text-[11px] font-bold uppercase tracking-wider text-warn">
@@ -1699,7 +1608,6 @@ function OspfAreas({
           </div>
         )}
 
-        {/* ---------------------------------------------------------- result */}
         {result && (
           <div className="border border-ok rounded-xl p-3 space-y-1">
             <p className="text-[11px] font-bold uppercase tracking-wider text-ok">
@@ -1722,22 +1630,12 @@ function OspfAreas({
   );
 }
 
-/**
- * Direct control of the lab: degrade a real link, take a real link down, and
- * trigger a real dataset collection. Without this the measured numbers have
- * no visible cause, and the training-set composition cannot be changed from
- * the UI at all.
- */
 function LabControls({
   lab,
   routerIds,
   onChanged,
 }: {
   lab: LabStatus;
-  /** Routers present in both the canvas and the lab. Every control below
-   *  targets only these: a lab-only router is not part of the network being
-   *  analysed, so taking its link down would move numbers the page does not
-   *  report and impairing it would be invisible here. */
   routerIds: string[];
   onChanged: () => void;
 }) {
@@ -1749,8 +1647,6 @@ function LabControls({
   const [rate, setRate] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [log, setLog] = useState<{ text: string; tone: 'ok' | 'bad' | 'info' }[]>([]);
-  // Named `trafficList` rather than `traffic` so it does not collide with the
-  // imported `setTraffic` API call used by the buttons below.
   const [trafficList, setTrafficList] = useState<TrafficGenerator[]>([]);
   const [trafficDevice, setTrafficDevice] = useState('R1');
   const [trafficInterval, setTrafficInterval] = useState(0.2);
@@ -1758,26 +1654,16 @@ function LabControls({
   const selected = lab.devices.find((d) => d.id === device);
   const interfaces = selected ? Object.keys(selected.addresses) : [];
 
-  // Only routers originate transit traffic, and only routers the topology
-  // actually contains. A host's neighbours are other LAN members, so pinging
-  // them would load the LAN rather than the routed links whose counters this
-  // page reports; a lab-only router is outside the analysis entirely.
   const routers = routerIds;
 
-  // Keep the interface valid when the device changes.
   useEffect(() => {
     if (interfaces.length && !interfaces.includes(iface)) setIface(interfaces[0]);
   }, [interfaces.join(','), iface]);
 
-  // Keep the impairment/failure target valid when the selectable set changes:
-  // the topology shrank underneath, or a deploy reshaped the lab.
   useEffect(() => {
     if (routers.length && !routers.includes(device)) setDevice(routers[0]);
   }, [routers.join(','), device]);
 
-  // Whether traffic is flowing is a measurement condition rather than a network
-  // property, so it is polled instead of being inferred from a counter that may
-  // have stopped for any other reason.
   const refreshTraffic = useCallback(async () => {
     try {
       const result = await getTraffic();
@@ -1824,7 +1710,6 @@ function LabControls({
       </h3>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* ------------------------------------------------ traffic source */}
         <div className="bg-panel border border-line rounded-xl p-4 space-y-3">
           <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
             Traffic generator
@@ -1906,7 +1791,6 @@ function LabControls({
           )}
         </div>
 
-        {/* --------------------------------------------------- impairment */}
         <div className="bg-panel border border-line rounded-xl p-4 space-y-3">
           <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
             Impair link (tc netem / tbf)
@@ -2027,7 +1911,6 @@ function LabControls({
           </div>
         </div>
 
-        {/* ------------------------------------------------- link + dataset */}
         <div className="bg-panel border border-line rounded-xl p-4 space-y-3">
           <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
             Link failure and training data
@@ -2097,8 +1980,6 @@ function LabControls({
   );
 }
 
-/** Rolling latency trend from the last N measurements. Gaps stay gaps: a
- *  missing sample is drawn as a break rather than interpolated into a line. */
 function Sparkline({ points }: { points: Array<{ at: number; latency: number | null }> }) {
   const values = points.map((p) => p.latency).filter((v): v is number => v !== null);
   if (values.length < 2) return null;
@@ -2118,7 +1999,6 @@ function Sparkline({ points }: { points: Array<{ at: number; latency: number | n
         }
   );
 
-  // Split into contiguous runs so unanswered samples break the line.
   const runs: string[] = [];
   let current: string[] = [];
   for (const c of coords) {

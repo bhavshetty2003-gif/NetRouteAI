@@ -8,15 +8,6 @@ interface ForgotPasswordPageProps {
   onClose: () => void;
 }
 
-/**
- * Two steps in one screen: ask for a reset code, then set a new password.
- *
- * This project has no SMTP configured, so the backend cannot email the code. It
- * writes it to the server's log and only echoes it back over HTTP when the
- * server was started with `AUTH_EXPOSE_RESET_CODES=1` (a local-demo setting).
- * Either way the page says which of the two happened, rather than telling the
- * user to check an inbox that will stay empty.
- */
 export const ForgotPasswordPage: React.FC<ForgotPasswordPageProps> = ({ onGoToLogin, onClose }) => {
   const [stage, setStage] = useState<'request' | 'reset' | 'done'>('request');
   const [email, setEmail] = useState('');

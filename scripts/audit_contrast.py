@@ -1,22 +1,5 @@
 #!/usr/bin/env python3
-"""Audit WCAG contrast for the NetRouteAI design tokens.
-
-The themes are defined once in frontend/src/index.css, so contrast can be
-checked exhaustively for every foreground/background pairing the UI can
-produce. This catches the exact class of defect the old UI had: dark-theme
-text colours sitting on light surfaces at roughly 2:1 (unreadable).
-
-Both themes are audited separately and must both pass. They are separate
-scales, not one scale with variants: a colour that clears 4.5:1 on the dark
-`base` can be at 1.1:1 on the cream one, and vice versa. Checking only one of
-them says nothing about the other.
-
-Values are plain hex, so this is exact sRGB math with no colour-space
-conversion involved.
-
-Run:  python3 scripts/audit_contrast.py
-Exit code is non-zero if any pairing fails in any theme.
-"""
+"""Audit WCAG contrast for the NetRouteAI design tokens."""
 
 from __future__ import annotations
 
@@ -26,11 +9,8 @@ from pathlib import Path
 
 CSS = Path(__file__).resolve().parents[1] / "frontend" / "src" / "index.css"
 
-# Layer surfaces, darkest first.
 SURFACES = ["base", "panel", "raised", "overlay", "sunken"]
 
-# Foreground roles and the WCAG bar each must clear:
-#   4.5:1 body text, 3.0:1 large text / icons / non-text UI.
 FOREGROUNDS: list[tuple[str, str, float]] = [
     ("ink", "body text", 4.5),
     ("ink-soft", "body text", 4.5),
@@ -44,7 +24,6 @@ FOREGROUNDS: list[tuple[str, str, float]] = [
     ("ai", "AI marker", 4.5),
 ]
 
-# Text drawn on the bright accent fill of primary buttons.
 ON_FILLS: list[tuple[str, str, float]] = [
     ("accent-ink", "accent", 4.5),
     ("accent-ink", "accent-deep", 4.5),
@@ -53,15 +32,8 @@ ON_FILLS: list[tuple[str, str, float]] = [
     ("accent-ink", "ai", 4.5),
 ]
 
-# `accent-ink` is FILL ink: text drawn ON a bright fill, never on a page
-# surface. It is checked against the surfaces here on purpose. It was being
-# used as a general heading and label colour on panels, where it renders at
-# 1.0-1.3:1 -- the hero headline, the "NetRouteAI" wordmark and the "Login to
-# NetRouteAI" dialog title were all invisible, and nothing caught it because
-# the token was only ever audited in the direction it was meant for.
 FILL_INK_MISUSE = [("accent-ink", surface, 3.0) for surface in SURFACES]
 
-# Status text sitting on its own tinted panel, e.g. a .pill-warn chip.
 ON_SOFT: list[tuple[str, str, float]] = [
     ("ok", "ok-soft", 4.5),
     ("warn", "warn-soft", 4.5),
@@ -71,7 +43,6 @@ ON_SOFT: list[tuple[str, str, float]] = [
     ("accent", "accent-soft", 4.5),
 ]
 
-# Borders only need to be distinguishable from the surface they sit on.
 BORDERS = ["line", "line-strong"]
 BORDER_MIN = 1.3
 
@@ -82,26 +53,10 @@ def _rgb(hexval: str) -> tuple[float, float, float]:
 
 
 def parse_themes() -> dict[str, dict[str, tuple[float, float, float]]]:
-    """Read the per-theme token values out of index.css.
-
-    Themes are declared as `--nra-*` custom properties on `:root` (light) and
-    `.dark` (dark), then republished to Tailwind through `@theme inline`. The
-    audit reads the `--nra-*` blocks directly, because that is where the two
-    themes are actually distinct -- the `@theme inline` block names each token
-    once and points at a variable, so parsing it would yield one value per
-    name and quietly check only a single theme.
-
-    `console-*` is deliberately theme-invariant: a device terminal is dark
-    whichever chrome surrounds it. It is declared on its own `:root` block and
-    is not listed in either theme, so it is folded into both.
-    """
+    """Parse themes."""
     text = CSS.read_text(encoding="utf-8")
 
     def blocks(selector: str) -> list[dict[str, tuple[float, float, float]]]:
-        # Every `{ ... }` body whose selector is exactly the one asked for,
-        # merged. `:root` appears twice -- once for the light theme and once for
-        # the theme-invariant console palette -- so taking only the first match
-        # would silently drop the console inks.
         found = re.findall(
             rf"(?m)^\s*{re.escape(selector)}\s*\{{(.*?)^\s*\}}", text, re.S | re.M
         )
@@ -140,8 +95,6 @@ def parse_themes() -> dict[str, dict[str, tuple[float, float, float]]]:
     return themes
 
 
-# The terminal transcript is a dark surface in both themes, so its own inks
-# are audited against it rather than against the page.
 CONSOLE_ON: list[tuple[str, str, float]] = [
     ("console-ink", "console", 4.5),
     ("console-muted", "console", 4.5),

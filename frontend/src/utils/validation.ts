@@ -1,7 +1,3 @@
-/**
- * Network Configuration Validation Utility
- * Validates IPv4 addresses, subnet masks, and default gateways with specific error messaging.
- */
 
 import { MASK_FOR_CLASS, PREFIX_FOR_CLASS, type AddressClass } from "./api";
 
@@ -11,13 +7,6 @@ export interface ValidationResult {
   cleanedValue?: string;
 }
 
-/**
- * Class of an IPv4 address by its first octet -- the classful rule itself,
- * with the same boundaries the backend allocator uses
- * (`lab_deploy._class_of_address`): 1-126 is A, 128-191 is B, 192-223 is C,
- * and everything else falls back to C. The two must agree or the canvas would
- * derive one mask and the lab another.
- */
 export function addressClassOf(ip: string): AddressClass {
   const first = Number(ip.split(".")[0]);
   if (first >= 1 && first <= 126) return "A";
@@ -26,31 +15,15 @@ export function addressClassOf(ip: string): AddressClass {
   return "C";
 }
 
-/**
- * The mask that follows from an address, so there is nothing to type:
- * 10.0.0.3 -> 255.0.0.0, 172.16.0.1 -> 255.255.0.0, 192.168.1.1 ->
- * 255.255.255.0. Typing an IP shows this instead of whatever mask was
- * already in the field.
- */
 export function classfulMaskFor(ip: string): string {
   return MASK_FOR_CLASS[addressClassOf(ip)];
 }
 
-/** True for a value that means "no address": empty, `unassigned`, `no ip`. */
 export function isUnassignedIp(value: string): boolean {
   const trimmed = value.trim().toLowerCase();
   return !trimmed || trimmed === "unassigned" || trimmed === "no ip";
 }
 
-/**
- * Checks a typed IP/mask pair once each half has passed its own format
- * check. The designer addresses classfully -- a link's class fixes its mask
- * -- so 10.0.0.3 with 255.255.255.0 is wrong even though both halves are
- * individually well-formed, and that combination used to save silently.
- *
- * A failed format check elsewhere is not this function's business: it reports
- * valid so the format-specific error is the one the user sees.
- */
 export function validateIpMaskPair(ip: string, mask: string): ValidationResult {
   const cleanedIp = ip.trim();
   const cleanedMask = mask.trim();
@@ -72,10 +45,6 @@ export function validateIpMaskPair(ip: string, mask: string): ValidationResult {
   return { isValid: true, cleanedValue: cleanedMask };
 }
 
-/**
- * Validates standard IPv4 dotted-decimal address (e.g., 192.168.1.1)
- * Rejects values like 222222, 999.999.999.999, negative numbers, non-numeric strings, or invalid octet counts.
- */
 export function validateIPv4(
   value: string,
   fieldName = 'IP Address',
@@ -97,7 +66,6 @@ export function validateIPv4(
     return { isValid: true, cleanedValue: 'unassigned' };
   }
 
-  // Must contain only digits and dots
   if (!/^[\d.]+$/.test(trimmed)) {
     return {
       isValid: false,
@@ -123,7 +91,6 @@ export function validateIPv4(
       };
     }
 
-    // Disallow multi-digit leading zeros like "01" (except "0")
     if (octetStr.length > 1 && octetStr.startsWith('0')) {
       return {
         isValid: false,
@@ -143,49 +110,42 @@ export function validateIPv4(
   return { isValid: true, cleanedValue: trimmed };
 }
 
-/**
- * Valid standard IPv4 subnet masks (contiguous 1s in binary representation)
- */
 const VALID_SUBNET_MASKS = new Set([
-  '255.255.255.255', // /32
-  '255.255.255.254', // /31
-  '255.255.255.252', // /30
-  '255.255.255.248', // /29
-  '255.255.255.240', // /28
-  '255.255.255.224', // /27
-  '255.255.255.192', // /26
-  '255.255.255.128', // /25
-  '255.255.255.0',   // /24
-  '255.255.254.0',   // /23
-  '255.255.252.0',   // /22
-  '255.255.248.0',   // /21
-  '255.255.240.0',   // /20
-  '255.255.224.0',   // /19
-  '255.255.192.0',   // /18
-  '255.255.128.0',   // /17
-  '255.255.0.0',     // /16
-  '255.254.0.0',     // /15
-  '255.252.0.0',     // /14
-  '255.248.0.0',     // /13
-  '255.240.0.0',     // /12
-  '255.224.0.0',     // /11
-  '255.192.0.0',     // /10
-  '255.128.0.0',     // /9
-  '255.0.0.0',       // /8
-  '254.0.0.0',       // /7
-  '252.0.0.0',       // /6
-  '248.0.0.0',       // /5
-  '240.0.0.0',       // /4
-  '224.0.0.0',       // /3
-  '192.0.0.0',       // /2
-  '128.0.0.0',       // /1
-  '0.0.0.0',         // /0
+  '255.255.255.255',
+  '255.255.255.254',
+  '255.255.255.252',
+  '255.255.255.248',
+  '255.255.255.240',
+  '255.255.255.224',
+  '255.255.255.192',
+  '255.255.255.128',
+  '255.255.255.0',
+  '255.255.254.0',
+  '255.255.252.0',
+  '255.255.248.0',
+  '255.255.240.0',
+  '255.255.224.0',
+  '255.255.192.0',
+  '255.255.128.0',
+  '255.255.0.0',
+  '255.254.0.0',
+  '255.252.0.0',
+  '255.248.0.0',
+  '255.240.0.0',
+  '255.224.0.0',
+  '255.192.0.0',
+  '255.128.0.0',
+  '255.0.0.0',
+  '254.0.0.0',
+  '252.0.0.0',
+  '248.0.0.0',
+  '240.0.0.0',
+  '224.0.0.0',
+  '192.0.0.0',
+  '128.0.0.0',
+  '0.0.0.0',
 ]);
 
-/**
- * Validates that the subnet mask is a legitimate IPv4 subnet mask.
- * Rejects values like 222222, 255.255.255.100, 255.255.0.255, etc.
- */
 export function validateSubnetMask(value: string): ValidationResult {
   const trimmed = value.trim();
 
@@ -196,7 +156,6 @@ export function validateSubnetMask(value: string): ValidationResult {
     };
   }
 
-  // First check basic IPv4 format
   const basicCheck = validateIPv4(trimmed, 'Subnet Mask');
   if (!basicCheck.isValid) {
     return {
@@ -215,13 +174,6 @@ export function validateSubnetMask(value: string): ValidationResult {
   return { isValid: true, cleanedValue: trimmed };
 }
 
-/**
- * Validates default gateway. Must be 0.0.0.0 or a valid IPv4 address.
- *
- * `allowUnassigned` accepts an empty value, for a device that has no address
- * yet: the gateway belongs to an address, so with no address there is nothing
- * for it to point at.
- */
 export function validateDefaultGateway(
   value: string,
   allowUnassigned = false

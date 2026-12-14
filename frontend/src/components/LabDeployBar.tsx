@@ -3,11 +3,9 @@ import { Container, Trash2, Loader2, TriangleAlert, CircleCheck } from 'lucide-r
 import type { DeployState } from '../utils/api';
 
 interface LabDeployBarProps {
-  /** Routers currently on the canvas. */
   routerCount: number;
   linkCount: number;
   deployState: DeployState | null;
-  /** False when the running lab was not built from what is on the canvas. */
   matchesCanvas: boolean;
   isBusy: boolean;
   isPlanning: boolean;
@@ -16,14 +14,6 @@ interface LabDeployBarProps {
   onTeardown: () => void;
 }
 
-/**
- * Builds the drawn topology as the lab that gets measured.
- *
- * Nothing else in the app can guarantee the analytics page describes the
- * topology the user drew: measurement targets the running lab, so the running
- * lab has to be the drawing. This bar is the one place that changes it, and it
- * says which lab is running so a mismatch is visible rather than silent.
- */
 export const LabDeployBar: React.FC<LabDeployBarProps> = ({
   routerCount,
   linkCount,

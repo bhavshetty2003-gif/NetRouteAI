@@ -35,7 +35,6 @@ export const InterfaceModal: React.FC<InterfaceModalProps> = ({
         id="interface-selection-modal"
         className="w-full max-w-md bg-panel border border-accent/40 rounded-xl shadow-2xl overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-150"
       >
-        {/* Header */}
         <div
           id="interface-selection-header"
           className="flex items-center justify-between px-5 py-3.5 bg-panel border-b border-line"
@@ -66,7 +65,6 @@ export const InterfaceModal: React.FC<InterfaceModalProps> = ({
           </button>
         </div>
 
-        {/* Device Summary Card */}
         <div className="px-5 py-3 bg-panel/50 border-b border-line flex items-center justify-between">
           <div className="flex items-center space-x-3">
             <DeviceIcon type={device.type} size={40} />
@@ -88,7 +86,6 @@ export const InterfaceModal: React.FC<InterfaceModalProps> = ({
           )}
         </div>
 
-        {/* Interface List */}
         <div id="interface-list" className="p-5 max-h-80 overflow-y-auto space-y-2">
           {device.interfaces.length === 0 ? (
             <div className="text-center py-6 text-sm text-ink-muted">No interfaces available on this device.</div>
@@ -144,7 +141,6 @@ export const InterfaceModal: React.FC<InterfaceModalProps> = ({
           )}
         </div>
 
-        {/* Footer info */}
         <div className="px-5 py-3 bg-panel border-t border-line text-xs text-ink-muted flex items-center justify-between">
           <span>Total Interfaces: {device.interfaces.length}</span>
           <span>Unavailable / in-use ports are disabled</span>

@@ -1,29 +1,4 @@
-"""NetRoute AI API.
-
-Surface:
-    /health, /                          service info
-    POST /upload-topology               frontend topology -> CURRENT_TOPOLOGY
-    POST /api/routing/recommend         Random Forest route recommendation
-    GET  /api/lab/status                running Docker/FRR lab inventory
-    POST /api/lab/deploy                build the measurable lab from the
-                                       designer topology (same IPs/costs/areas)
-    GET  /api/lab/deploy                which lab is running + its address plan
-    POST /api/lab/deploy/teardown       stop the generated lab
-    POST /api/lab/measure               real ping/traceroute between two devices
-    GET  /api/lab/metrics               full metric sweep (interfaces, queues,
-                                       CPU/mem, OSPF state, routing tables)
-    POST /api/analytics/live            OSPF vs AI comparison, measured
-    POST /api/lab/impair                inject delay/loss/jitter via tc netem
-    POST /api/lab/link                  bring a lab interface up or down
-    GET  /api/dataset                   training-set statistics
-    POST /api/dataset/collect           measure the lab and store training rows
-    POST /api/routing/dijkstra          model shortest path (+ measured metrics)
-    POST /api/simulation/send-packets    packet-level simulation
-    POST /api/analytics/compare         Dijkstra vs Random Forest on the model
-
-    /api/auth/*                         accounts: register, login, logout,
-                                       /me, forgot/reset password, Google
-"""
+"""NetRoute AI API."""
 
 import logging
 import os
@@ -93,12 +68,7 @@ from ospf_ai_service import compare_ospf_vs_ai, invalidate_link_conditions, path
 from route_steer import apply_steer, revert_steer, static_routes, steer_plan  # noqa: F401
 
 logger = logging.getLogger("netroute.dataset")
-# Plan/deploy refusals go to the log as well as the response. A 400 whose
-# detail only reaches the browser leaves nothing to diagnose server-side --
-# that is exactly how a refused plan once stayed invisible here.
 deploy_logger = logging.getLogger("netroute.deploy")
-# Unexpected failures are logged with their traceback, so the detail the
-# browser is shown is not the only copy of what went wrong.
 error_logger = logging.getLogger("netroute.error")
 
 init_db()
@@ -111,20 +81,14 @@ app = FastAPI(
     description="Real network telemetry from a live Docker/FRR OSPF lab.",
 )
 
-# The uploaded topology lives in `ai_route_service.CURRENT_TOPOLOGY`; there is
-# no second copy of it here. A second store was kept for the endpoints that
-# read a topology by id, and those endpoints were removed because the only
-# thing they could answer was a modelled route.
 
 STARTED_AT = time.time()
 
-# Accounts and sessions. Mounted before the network routes so a request to
-# /api/auth/* is matched here rather than falling through to a 404 handler.
 app.include_router(auth_router)
 
 
 def validate_topology(topology: dict) -> dict:
-    """Validate topology and return warnings/errors."""
+    """Validate topology."""
     warnings: list[str] = []
     errors: list[str] = []
 
@@ -161,35 +125,28 @@ def validate_topology(topology: dict) -> dict:
 
 
 def _lab_error(exc: Exception) -> HTTPException:
-    """Convert a lab failure into a 503 the frontend can surface."""
+    """Lab error."""
     return HTTPException(status_code=503, detail=str(exc))
 
 
 def _first_transit_link_for(source: str, destination: str) -> dict[str, str] | None:
-    """The first transit interface on the path between two routers.
-
-    Used when the caller asks for a convergence measurement without naming a
-    link. The link is taken from the live OSPF path, so it is a link the
-    traffic really crosses -- breaking some other link would measure a
-    failure the pair never experienced.
-    """
-    from ospf_ai_service import _first_transit_link, ospf_rib_path
+    """First transit link for."""
+    from ospf_ai_service import _convergence_link, lab_graph, ospf_rib_path
 
     try:
         lab = discover_lab()
         if not lab["online"]:
             return None
-        path = ospf_rib_path(lab, source.upper(), destination.upper())
+        src, dst = source.upper(), destination.upper()
+        G = lab_graph(lab)
+        path = ospf_rib_path(lab, src, dst, graph=G)
         if not path:
             return None
-        return _first_transit_link(path, lab)
+        return _convergence_link(path, lab, src, dst, graph=G)
     except Exception:  # noqa: BLE001 - a failed lookup just means "no link"
         return None
 
 
-# --------------------------------------------------------------------------- #
-# Service
-# --------------------------------------------------------------------------- #
 @app.get("/")
 def home():
     X, _ = get_training_data()
@@ -213,12 +170,9 @@ def health():
     return {"status": "healthy", "service": "NetRoute AI API"}
 
 
-# --------------------------------------------------------------------------- #
-# Topology
-# --------------------------------------------------------------------------- #
 @app.post("/upload-topology", response_model=UploadTopologyResponse)
 def upload_topology_endpoint(request: UploadTopologyRequest):
-    """Receive the topology JSON from the frontend and store it as CURRENT_TOPOLOGY."""
+    """Upload topology endpoint."""
     topology = request.topology.model_dump()
     validation = validate_topology(topology)
     topology_id = upload_topology(topology)
@@ -229,14 +183,7 @@ def upload_topology_endpoint(request: UploadTopologyRequest):
 
 @app.post("/api/routing/recommend", response_model=RouteRecommendationResponse)
 def route_recommendation(request: RouteRecommendationRequest):
-    """Recommend a route for the uploaded topology.
-
-    The path itself is chosen by the Random Forest when the running lab really
-    is this canvas; the latency, loss and throughput that come with it are then
-    measured on that lab. With no matching lab running, the cheapest path by
-    the cost the designer set is returned and nothing is claimed to have been
-    measured.
-    """
+    """Route recommendation."""
     topology_id, topology = get_current_topology()
     if not topology or topology_id != request.topology_id:
         raise HTTPException(
@@ -249,17 +196,9 @@ def route_recommendation(request: RouteRecommendationRequest):
     return RouteRecommendationResponse(**result)
 
 
-# --------------------------------------------------------------------------- #
-# Deploying the designed lab
-# --------------------------------------------------------------------------- #
 @app.get("/api/lab/deploy")
 def lab_deploy_state():
-    """Which lab is currently measurable, and the plan it was built from.
-
-    The plan is the record of the addresses the running lab actually uses, so
-    the designer shows the IPs the routers were configured with rather than the
-    ones it hoped for.
-    """
+    """Lab deploy state."""
     record = load_record()
     running = deployed_lab_running()
     return {
@@ -272,13 +211,7 @@ def lab_deploy_state():
 
 @app.post("/api/lab/plan")
 def lab_deploy_plan(request: DeployRequest):
-    """Resolve a topology's addresses, costs and areas without touching Docker.
-
-    The canvas calls this as links are drawn so a real IP can be shown
-    immediately, rather than only after a deploy that takes a couple of minutes.
-    Addresses already on a link are honoured; blanks are allocated the same way a
-    deploy allocates them, so what the canvas shows is what the lab will get.
-    """
+    """Lab deploy plan."""
     try:
         plan = resolve_plan(request.topology)
     except DeployError as exc:
@@ -298,12 +231,7 @@ def lab_deploy_plan(request: DeployRequest):
 
 @app.post("/api/lab/deploy")
 def lab_deploy(request: DeployRequest):
-    """Build the running lab from the topology drawn in the designer.
-
-    Addresses given in the payload are used verbatim; anything unset is filled
-    in and returned so the caller can adopt it. Container names come from
-    router ids, so a lab already holding those names is replaced.
-    """
+    """Lab deploy."""
     try:
         return deploy(request.topology, wait_seconds=request.wait_seconds)
     except DeployError as exc:
@@ -313,17 +241,12 @@ def lab_deploy(request: DeployRequest):
 
 @app.post("/api/lab/deploy/teardown")
 def lab_deploy_teardown():
-    """Stop the generated lab and remove its files and networks."""
-    # The background traffic generators are `ping` loops running *inside* the
-    # containers. Tearing the lab down without stopping them first left them
-    # running against containers that were about to disappear, and their
-    # counters kept inflating after the lab was gone.
+    """Lab deploy teardown."""
     from traffic import stop_all as stop_traffic
 
     try:
         stopped = stop_traffic(_client())
     except Exception:  # noqa: BLE001
-        # Failing to stop a generator must never prevent the teardown itself.
         stopped = {"stopped": []}
     result = teardown()
     result["traffic_stopped"] = stopped.get("stopped", [])
@@ -332,20 +255,7 @@ def lab_deploy_teardown():
 
 @app.post("/api/lab/reapply")
 def lab_reapply():
-    """Put the planned OSPF configuration back onto the lab that is running now.
-
-    Interface names are not stable across a container restart: Docker hands
-    `eth0..ethN` out again in a different order, so a saved `frr.conf` lands
-    each area and cost on the **wrong interface**. FRR accepts that silently,
-    the adjacencies never form, and the lab goes on measuring a network that
-    has never converged -- every path and every figure on the Analytics page
-    describes a network that does not exist.
-
-    Re-applying reads the live interface map and addresses each interface by
-    the address its link is supposed to hold, so the configuration follows the
-    addresses rather than the names. No container is recreated, so this is
-    safe to run against a lab that is already up.
-    """
+    """Lab reapply."""
     try:
         return reapply()
     except DeployError as exc:
@@ -353,12 +263,9 @@ def lab_reapply():
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-# --------------------------------------------------------------------------- #
-# Live lab
-# --------------------------------------------------------------------------- #
 @app.get("/api/lab/status")
 def lab_status():
-    """Inventory of the running Docker/FRR lab."""
+    """Lab status."""
     lab = discover_lab()
     if not lab["online"]:
         raise _lab_error(LabUnavailable(lab.get("error") or "Lab not running"))
@@ -385,12 +292,7 @@ def lab_status():
 
 @app.post("/api/lab/ping")
 def lab_ping(request: RawPingRequest):
-    """Ping a literal IP from one lab router's container.
-
-    The designer's CLI needs this: it is asked to ping whatever address the user
-    types, not only the addresses the discovery index knows. Without it the CLI
-    had no honest answer and printed a made-up one.
-    """
+    """Lab ping."""
     lab = discover_lab()
     if not lab["online"]:
         raise _lab_error(LabUnavailable(lab.get("error") or "Lab not running"))
@@ -413,38 +315,25 @@ def lab_ping(request: RawPingRequest):
 
     result["device"] = name
     result["replies"] = _ping_reply_lines(result.get("raw_output") or "")
-    # The CLI prints this verbatim, so what the terminal shows is the command's
-    # own output rather than something reworded to look like it.
     result["output"] = result.pop("raw_output", "")
     result.pop("samples", None)
     return result
 
 
 def _ping_reply_lines(output: str) -> list[str]:
-    """The per-packet reply lines from a ping, in the order they arrived."""
+    """Ping reply lines."""
     lines: list[str] = []
     for line in output.splitlines():
         stripped = line.strip()
-        # "64 bytes from 10.0.0.3: seq=0 ttl=64 time=0.204 ms" -- a real reply.
         if re.search(r"\bbytes from\b", stripped):
             lines.append(stripped)
-        # busybox's stand-in for an unanswered packet.
         elif re.search(r"Request timeout for icmp_seq", stripped):
             lines.append(stripped)
     return lines
 
 
 def _training_row(source: str, destination: str, measurement: dict, client) -> None:
-    """Store one training row built only from things that were measured.
-
-    This used to write `bandwidth_mbps: 1000` and a path cost copied from the
-    hop count, so the Random Forest was trained on two fabricated columns: a flat
-    1000 Mbps on every row regardless of the link, and "cost" that was just the
-    number of hops. A model handed constant columns learns nothing from them, and
-    any confidence derived from them was noise. Both are now read for real --
-    throughput from /proc/net/dev deltas while the pair is actually pinged, and
-    cost from the live `ip ospf cost` of each interface on the traced path.
-    """
+    """Training row."""
     from dataset_collector import _congestion_from, _path_cost, _path_queue_state
     from ospf_ai_service import _interface_costs
 
@@ -467,8 +356,6 @@ def _training_row(source: str, destination: str, measurement: dict, client) -> N
         )
         after = _path_queue_state(lab, path, client)
     except (LabUnavailable, KeyError):
-        # Without a throughput number there is no honest row to store, and a row
-        # with a placeholder in it is worse than no row.
         return
 
     congestion, _drops, _errors = _congestion_from(before, after)
@@ -497,7 +384,7 @@ def _training_row(source: str, destination: str, measurement: dict, client) -> N
 
 @app.post("/api/lab/measure")
 def lab_measure(request: MeasureRequest):
-    """Measure a real path with ping and traceroute."""
+    """Lab measure."""
     try:
         result = measure_path(
             request.source,
@@ -508,13 +395,10 @@ def lab_measure(request: MeasureRequest):
     except LabUnavailable as exc:
         raise _lab_error(exc) from exc
 
-    # Persist as a training row so the model learns from real observations.
     if result["reachable"] and result["latency_ms"] is not None:
         try:
             _training_row(request.source, request.destination, result, _client())
         except Exception:  # noqa: BLE001
-            # A failed training write must not fail the measurement the caller
-            # actually asked for; the row is a side effect, not the result.
             pass
 
     return result
@@ -522,7 +406,7 @@ def lab_measure(request: MeasureRequest):
 
 @app.get("/api/lab/metrics")
 def lab_metrics(include_ospf: bool = True):
-    """Sweep the lab: interfaces, queues, CPU/memory, OSPF state."""
+    """Lab metrics."""
     try:
         return collect_all(include_ospf=include_ospf)
     except LabUnavailable as exc:
@@ -531,7 +415,7 @@ def lab_metrics(include_ospf: bool = True):
 
 @app.post("/api/analytics/live")
 def analytics_live(request: LiveAnalyticsRequest):
-    """Measured OSPF vs AI comparison over the running lab."""
+    """Analytics live."""
     try:
         return compare_ospf_vs_ai(
             request.source,
@@ -545,12 +429,7 @@ def analytics_live(request: LiveAnalyticsRequest):
 
 @app.post("/api/lab/route")
 def lab_route(request: RouteSteerRequest):
-    """Put a chosen routing method's path into effect, or revert to OSPF.
-
-    FRR forwards its own OSPF path unless a static route overrides it, so this
-    is what makes the routing-method selector change the data plane rather than
-    only relabel a column. Reverting removes the exact entry that was installed.
-    """
+    """Lab route."""
     lab = discover_lab()
     if not lab["online"]:
         raise _lab_error(LabUnavailable(lab.get("error") or "Lab not running"))
@@ -568,18 +447,9 @@ def lab_route(request: RouteSteerRequest):
 
     dest_ip = lab["ip_index"][destination]
 
-    # Revert, and "select OSPF", are the same operation. Both must actually
-    # remove the pinning static routes: the selection claiming "OSPF is already
-    # forwarding this" without checking left the AI path in effect, so the
-    # routers kept forwarding the path the user had just deselected. `apply`
-    # false and `method` "ospf" both mean "put OSPF back".
     if not request.apply or request.method == "ospf":
-        # Drop every static route pinning this destination, on any router, since
-        # a steered path installs one per hop.
         removed: list[str] = []
         routers: list[str] = []
-        # Only routers can hold a static route. Hosts and switches have no FRR
-        # and no vtysh, and probing them raises "executable file not found".
         for device in lab["devices"]:
             if device.get("type") != "router":
                 continue
@@ -622,8 +492,6 @@ def lab_route(request: RouteSteerRequest):
     try:
         path = path_for_method(lab, request.method, source, destination)
     except LabUnavailable as exc:
-        # Report an unsupported method through the same 503 channel as any other
-        # lab failure, rather than letting it escape the handler as a 500.
         raise _lab_error(exc) from exc
     if not path:
         raise _lab_error(
@@ -661,12 +529,7 @@ def lab_route(request: RouteSteerRequest):
 
 @app.post("/api/lab/traffic")
 def lab_traffic(request: TrafficRequest):
-    """Start or stop continuous background traffic in a lab device.
-
-    The interface counters on the analytics page only advance while something
-    is generating packets. This puts a real ping loop on the wire so those
-    figures move, and reports the condition rather than hiding it.
-    """
+    """Lab traffic."""
     from metrics_collector import _client
     import traffic as traffic_gen
 
@@ -690,7 +553,7 @@ def lab_traffic(request: TrafficRequest):
 
 @app.get("/api/lab/traffic")
 def lab_traffic_status():
-    """Which devices are currently generating traffic."""
+    """Lab traffic status."""
     import traffic as traffic_gen
 
     return traffic_gen.status()
@@ -698,13 +561,7 @@ def lab_traffic_status():
 
 @app.get("/api/lab/ospf/areas")
 def lab_ospf_areas():
-    """Area assignment for every OSPF interface in the lab, read from FRR.
-
-    Read from `show ip ospf interface` rather than from `frr.conf` or the drawn
-    topology: an interface only appears in that output once OSPF is actually
-    operational on it, so a configured-but-down interface is correctly reported
-    as absent instead of as being in area 0.
-    """
+    """Lab ospf areas."""
     from metrics_collector import _client
     from ospf_area import area_inventory
 
@@ -720,13 +577,7 @@ def lab_ospf_areas():
 
 @app.post("/api/lab/ospf/area")
 def lab_ospf_area(request: OspfAreaRequest):
-    """Preview or apply an interface area change on a live router.
-
-    Two calls, deliberately: the first with `preview: true` reports which
-    currently-reachable pairs the change would put at risk, and only the second
-    applies it. A single `apply: true` call is refused so that no caller can
-    skip the report.
-    """
+    """Lab ospf area."""
     from metrics_collector import _client
     from ospf_area import (
         AreaError,
@@ -765,7 +616,6 @@ def lab_ospf_area(request: OspfAreaRequest):
                 for p in sweep["pairs"]
             }
             report = preview_move(state, lab, request.interface, target, reachable)
-            # Authorise exactly this move, once.
             _confirmed_area_moves[key] = True
             return {"preview": True, **report}
 
@@ -782,7 +632,7 @@ def lab_ospf_area(request: OspfAreaRequest):
 
 @app.get("/api/lab/routes")
 def lab_routes(device: str = "R1"):
-    """Static routes currently installed on a lab router, for an exact revert."""
+    """Lab routes."""
     lab = discover_lab()
     if not lab["online"]:
         raise _lab_error(LabUnavailable(lab.get("error") or "Lab not running"))
@@ -803,16 +653,7 @@ def lab_routes(device: str = "R1"):
 
 @app.post("/api/lab/bandwidth")
 def lab_bandwidth(request: MeasureRequest):
-    """Generate traffic and measure achieved throughput from byte counters.
-
-    The requested destination is what gets pinged. This used to ignore
-    `destination` and ping every adjacent peer instead, so the designer and the
-    analytics page reported throughput for the source's nearest neighbour while
-    labelling it with whatever pair the user had picked. Adjacency is not
-    required -- the counters being sampled are the source's own, and they move
-    for a destination several hops away just as they do for a neighbour (R1 to R9
-    across three hops and two areas moves the same bytes R1 to R2 does).
-    """
+    """Lab bandwidth."""
     from metrics_collector import _client
 
     lab = discover_lab()
@@ -831,8 +672,6 @@ def lab_bandwidth(request: MeasureRequest):
             LabUnavailable(f"'{request.destination}' is not in the running lab")
         )
     else:
-        # No destination named: fall back to whatever is directly adjacent, and
-        # say so in the result rather than implying a specific pair.
         peers = [
             lab["ip_index"][l["target"]]
             for l in lab["links"]
@@ -853,9 +692,6 @@ def lab_bandwidth(request: MeasureRequest):
     result["source"] = src
     result["destination"] = dst or "adjacent peers"
     result["peers_pinged"] = peers
-    # A multi-address destination may not answer on its first address (R9's
-    # r3_r9 address is unroutable from some sources while its r9_r10 one is
-    # fine), and `measure_bandwidth` reports a real zero when nothing answered.
     result["reachable"] = result["tx_bytes"] > 0 or result["rx_bytes"] > 0
     if not result["reachable"]:
         result["note"] = (
@@ -867,7 +703,7 @@ def lab_bandwidth(request: MeasureRequest):
 
 @app.post("/api/lab/impair")
 def lab_impair(request: ImpairRequest):
-    """Apply or clear tc netem/tbf impairment on a lab interface."""
+    """Lab impair."""
     from metrics_collector import _client
 
     lab = discover_lab()
@@ -893,15 +729,13 @@ def lab_impair(request: ImpairRequest):
             result = apply_impairment(client, container, request.interface, **params)
     except LabUnavailable as exc:
         raise _lab_error(exc) from exc
-    # The routing graph reads tc's configuration, so make the next request
-    # see this one's change instead of the cached previous state.
     invalidate_link_conditions()
     return result
 
 
 @app.post("/api/lab/link")
 def lab_link(request: LinkStateRequest):
-    """Bring a lab interface up or down (link failure injection)."""
+    """Lab link."""
     from metrics_collector import _client
 
     lab = discover_lab()
@@ -916,21 +750,13 @@ def lab_link(request: LinkStateRequest):
         result = set_link_state(_client(), container, request.interface, up=request.up)
     except LabUnavailable as exc:
         raise _lab_error(exc) from exc
-    # A link the graph cached as usable just went away (or came back); the
-    # next analytics request must not route over the stale reading.
     invalidate_link_conditions()
     return result
 
 
 @app.post("/api/lab/convergence")
 def lab_convergence(request: ConvergenceRequest):
-    """Time how long the network takes to recover from a link failure.
-
-    This is deliberately its own endpoint rather than a flag on the live
-    measurement: it takes a link down for the duration, so folding it into
-    every comparison would mean every comparison changed the network it was
-    measuring and took up to a minute to answer.
-    """
+    """Lab convergence."""
     link: dict[str, str] | None = None
     if request.container:
         link = {
@@ -938,8 +764,6 @@ def lab_convergence(request: ConvergenceRequest):
             "interface": request.interface or "eth0",
         }
     else:
-        # No link named: pick the first transit interface on the path between
-        # the two routers, which is the link whose failure the figure is about.
         link = _first_transit_link_for(request.source, request.destination)
         if link is None:
             raise HTTPException(
@@ -960,27 +784,12 @@ def lab_convergence(request: ConvergenceRequest):
         raise _lab_error(exc) from exc
 
 
-# --------------------------------------------------------------------------- #
-# Dataset
-# --------------------------------------------------------------------------- #
 @app.get("/api/lab/reachability")
 def lab_reachability(
     max_probes: int = Query(default=400, ge=1, le=2000),
     max_workers: int = Query(default=24, ge=1, le=64),
 ):
-    """Probe which device pairs actually answer, so the UI can avoid dead ends.
-
-    A lab is not uniformly connected: hosts behind a stub-area ABR reach their
-    gateway but nothing beyond it. Probing tells the frontend which source and
-    destination choices will actually produce measurements.
-
-    Probes run concurrently -- each pair can try several destination addresses
-    with a ping each, so doing this serially takes minutes.
-
-    Both limits are bounded because they are used to size a thread pool and a
-    probe list: `max_workers=0` reached `ThreadPoolExecutor` unchanged and
-    produced an unhandled 500 rather than a rejection of the bad request.
-    """
+    """Lab reachability."""
     lab = discover_lab()
     if not lab["online"]:
         raise _lab_error(LabUnavailable(lab.get("error") or "Lab not running"))
@@ -991,17 +800,9 @@ def lab_reachability(
 def _sweep_pairs(
     lab: dict[str, Any], max_probes: int = 400, max_workers: int = 24
 ) -> dict[str, Any]:
-    """Probe every unordered device pair and report which ones answer.
-
-    The full matrix is swept, not a capped prefix: an earlier 60-pair cap
-    silently left later pairs unprobed, so the UI showed "unreachable" for pairs
-    it had never actually tried. At 19 devices the matrix is 171 pairs and takes
-    ~28s.
-    """
+    """Sweep pairs."""
     ids = [d["id"] for d in lab["devices"]]
     pairs = [(a, b) for i, a in enumerate(ids) for b in ids[i + 1:]][:max_probes]
-    # Defensive clamp: this function is also called internally, and a pool of
-    # zero workers raises inside the executor rather than being a bad request.
     workers = max(1, min(int(max_workers), 64))
 
     def _probe(pair: tuple[str, str]) -> dict[str, Any]:
@@ -1031,29 +832,23 @@ def _sweep_pairs(
 
 @app.get("/api/dataset")
 def dataset():
-    """Training-set statistics, split by synthetic vs measured."""
-    return dataset_stats()
+    """Dataset."""
+    from ai_route_service import evaluate_random_forest
+    from dqn_service import evaluate_dqn
+
+    stats = dataset_stats()
+    stats["rf_evaluation"] = evaluate_random_forest()
+    stats["dqn_evaluation"] = evaluate_dqn()
+    return stats
 
 
-# Whether a dataset collection is already running. Two concurrent collections
-# would install competing `tc` qdiscs on the same interfaces -- the impairment
-# lands on the first hop's egress interface, which several pairs share -- and
-# both would then measure the other's shaping. The collector itself is
-# strictly serial for the same reason; this keeps it one-at-a-time across
-# requests as well.
 _collect_lock = threading.Lock()
 _collect_running = False
 
 
 @app.post("/api/dataset/collect")
 def dataset_collect(request: LiveAnalyticsRequest, background_tasks: BackgroundTasks):
-    """Measure the lab under varied real conditions and store training rows.
-
-    A clean lab teaches the model nothing -- every ping lands in the "Low"
-    band. Each pair is therefore measured with and without real `tc`
-    impairment so the Random Forest sees genuine latency, loss, queue depth
-    and drop counts. Runs in the background; poll /api/dataset for progress.
-    """
+    """Dataset collect."""
     global _collect_running
     with _collect_lock:
         if _collect_running:
@@ -1102,42 +897,24 @@ def _log_dataset_progress(message: str) -> None:
     logger.info("dataset collection: %s", message)
 
 
-# Area changes that have been previewed and are therefore allowed to apply.
-# Keyed by device/interface/area so a preview authorises exactly one change: a
-# caller cannot preview one move and then apply a different one. Single-process
-# and short-lived by design -- this is a guard against an accidental un-previewed
-# write, not a security boundary.
 _confirmed_area_moves: dict[tuple[str, str, str], bool] = {}
 
 
 def _move_key(device: str, interface: str, area: str) -> tuple[str, str, str]:
-    """Preview keys normalise the area so `2`, `2.0.0.0` and `0.0.0.2` match."""
+    """Move key."""
     from ospf_area import format_area, normalise_area
 
     return (device.upper(), interface, format_area(normalise_area(area)))
 
 
 
-# The UI and this API are different origins only in development: Vite serves
-# :3000, uvicorn serves :8000, and the browser notices. A deployed build is
-# served by nginx, which proxies /api, /upload-topology and /health to this
-# process, so the page and the API arrive at the browser as one origin and no
-# CORS header is ever consulted — the list below is what makes the dev layout
-# work, not what makes deployment work.
-#
-# Set CORS_ORIGINS (comma separated) when the UI is served from somewhere the
-# proxy does not cover, e.g. a static bundle on its own host.
 _DEFAULT_ORIGINS = (
     "http://localhost:5173,http://127.0.0.1:5173,"
     "http://localhost:3000,http://127.0.0.1:3000"
 )
 
-# The origins this server answers to. Kept as a list of its own because the
-# error handler below has to make the same decision the CORS middleware does.
 _ALLOWED_ORIGINS = [
     origin.strip()
-    # `or`, not a dict default: compose always sets the variable, and an
-    # explicitly empty one must fall back rather than clear the list.
     for origin in (os.environ.get("CORS_ORIGINS") or _DEFAULT_ORIGINS).split(",")
     if origin.strip()
 ]
@@ -1153,26 +930,7 @@ app.add_middleware(
 
 @app.exception_handler(Exception)
 async def unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
-    """Answer an unexpected failure with a body the browser can actually read.
-
-    FastAPI routes an unhandled exception to `ServerErrorMiddleware`, which
-    sits *outside* the CORS middleware. A 500 produced there carries no
-    `Access-Control-Allow-Origin`, and a browser that cannot read a
-    cross-origin response rejects the request outright -- so the failure was
-    reported to the user as "Failed to fetch" and the actual cause was thrown
-    away. A deploy that hit a stray `NameError` looked exactly like a
-    machine that had lost the network.
-
-    Echoing the origin back makes the response readable, and only for an
-    origin this server already allows, so the error path does not become a way
-    to read a response from somewhere that is not allowed.
-
-    The body itself is generic. It used to carry the exception's type and
-    message, which is helpful in a log and a disclosure in a response: a
-    traceback fragment can name internal files, table names and addresses,
-    and a client that can make the server fail can then read them one at a
-    time. The real cause is in the server's log, under the same request.
-    """
+    """Unhandled exception."""
     error_logger.exception("unhandled error on %s %s", request.method, request.url.path)
     headers = {}
     origin = request.headers.get("origin")

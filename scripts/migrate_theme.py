@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Migrate the NetRouteAI frontend from the broken mixed light/dark palette
-onto the semantic tokens defined in src/index.css.
-
-The old UI painted its chrome with light surfaces (bg-white, bg-*-50) while
-using dark-theme text colours, so `text-cyan-400` on white rendered at roughly
-2:1 contrast. This rewrites every colour class to a token whose pairing is
-guaranteed legible on the new dark surfaces.
-"""
+"""Migrate old theme classes to semantic tokens."""
 
 from __future__ import annotations
 
@@ -15,11 +8,6 @@ import sys
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "frontend" / "src"
-
-# ---------------------------------------------------------------------------
-# Token map. Left = exact Tailwind class (without opacity suffix), right = the
-# semantic token from index.css.
-# ---------------------------------------------------------------------------
 
 INK = {
     "text-slate-100": "text-ink",
@@ -30,12 +18,8 @@ INK = {
     "text-slate-600": "text-ink-faint",
     "text-slate-700": "text-ink-faint",
     "text-white": "text-ink",
-    # Typo in the original: `text-black0` is not a real Tailwind class, so it
-    # rendered as no colour at all. It sat on light chips, so it became the
-    # dark ink used on bright accent fills.
     "text-black0": "text-accent-ink",
     "text-black": "text-accent-ink",
-    # `text-slate-900` was dark-on-bright (buttons). Keep it dark but name it.
     "text-slate-900": "text-accent-ink",
 }
 
@@ -77,21 +61,16 @@ STATUS_TEXT = {
 }
 
 SURFACE = {
-    # Deepest background
     "bg-slate-900": "bg-base",
     "bg-slate-950": "bg-sunken",
     "bg-black": "bg-base",
-    # Panels: sidebars, toolbars, modals (these were `bg-white`)
     "bg-white": "bg-panel",
     "bg-slate-800": "bg-panel",
-    # Raised: cards, inputs, wells
     "bg-slate-700": "bg-raised",
-    # Hover / active overlay
     "bg-slate-600": "bg-overlay",
     "bg-slate-500": "bg-overlay",
 }
 
-# Light tinted panels (bg-*-50 / -100) become their dark `*-soft` equivalent.
 TINTED = {
     "cyan": "accent",
     "teal": "info",
@@ -109,8 +88,6 @@ TINTED = {
     "pink": "ai",
 }
 
-# Dark tinted panels (bg-*-900 / -950) also fold into the `*-soft` tokens so
-# the palette stays in one place.
 DARK_TINT_SUFFIXES = ("900", "950")
 
 LINE = {
@@ -199,7 +176,6 @@ GRADIENT = {
     "from-indigo-600": "from-info",
     "from-blue-500": "from-info",
     "from-pink-500": "from-ai",
-    # Gradient stops that were simply "the dark background"
     "via-white": "via-panel",
     "to-slate-900": "to-base",
     "to-slate-800": "to-panel",
@@ -272,27 +248,20 @@ def build_map() -> dict[str, str]:
         for old, new in group.items():
             mapping.setdefault(old, new)
 
-    # Border colours for every accent/status family.
     for family, token in TINTED.items():
         for shade in ("200", "300", "400", "500", "600", "700", "800", "900", "950"):
             mapping.setdefault(f"border-{family}-{shade}", f"border-{token}")
 
-    # Shadows were coloured with the old `*-950` backgrounds; on the new
-    # surfaces a neutral black shadow reads correctly and keeps depth.
     for family in TINTED:
         for shade in ("200", "300", "400", "500", "600", "700", "800", "900", "950"):
             mapping.setdefault(f"shadow-{family}-{shade}", "shadow-black")
     for shade in ("600", "700", "800", "900", "950"):
         mapping.setdefault(f"shadow-slate-{shade}", "shadow-black")
 
-    # Tinted panel backgrounds: light shades and dark shades both collapse onto
-    # the single `*-soft` token, with the original alpha preserved. `setdefault`
-    # keeps the solid accent fills above (bg-cyan-500 -> bg-accent) intact.
     for family, token in TINTED.items():
         for shade in DARK_TINT_SUFFIXES + ("50", "100", "200", "500", "600", "700", "800"):
             mapping.setdefault(f"bg-{family}-{shade}", f"bg-{token}-soft")
 
-    # Gradient stops that were tinted panels.
     for family, token in TINTED.items():
         for shade in DARK_TINT_SUFFIXES + ("50", "100"):
             mapping.setdefault(f"from-{family}-{shade}", f"from-{token}-soft")
@@ -303,8 +272,6 @@ def build_map() -> dict[str, str]:
 
 def main() -> int:
     mapping = build_map()
-    # Longest first so that e.g. `border-slate-700` is not shadowed by a
-    # shorter prefix rule.
     keys = sorted(mapping, key=len, reverse=True)
 
     pattern = re.compile(

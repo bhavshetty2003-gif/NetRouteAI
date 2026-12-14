@@ -1,15 +1,5 @@
 import { NetworkCable, NetworkDevice, NetworkInterface } from '../types/network';
 
-/**
- * A router's ports, with no address on any of them.
- *
- * The ports used to be born holding `192.168.1.1` and `10.0.0.1` — invented
- * values that no router ever received. They made a freshly drawn router look
- * half-configured while the backend was allocating the addresses it actually
- * uses, and they made every router on every canvas show the same two
- * addresses. A port's address is now written by the plan (`adoptPlan`), from
- * the link that port carries, and until that happens the port has none.
- */
 export function createRouterInterfaces(count: number = 8): NetworkInterface[] {
   const list: NetworkInterface[] = [];
   for (let i = 0; i < count; i++) {
@@ -47,8 +37,6 @@ export function createPCInterfaces(): NetworkInterface[] {
     {
       id: 'Fa0',
       name: 'FastEthernet0',
-      // No address until the link this port is on has one. See
-      // `createRouterInterfaces`.
       ipAddress: 'unassigned',
       subnetMask: '',
       status: 'up',
@@ -58,9 +46,6 @@ export function createPCInterfaces(): NetworkInterface[] {
   ];
 }
 
-/** The default topology is empty on purpose: a fresh account starts with a
- *  blank canvas, and the toolbar's `Topologies` menu is the only thing that
- *  seeds devices now. */
 export function getDefaultTopology(): { devices: NetworkDevice[]; cables: NetworkCable[] } {
   return { devices: [], cables: [] };
 }
@@ -128,7 +113,6 @@ export function getStarTopology(): { devices: NetworkDevice[]; cables: NetworkCa
     const swPort = `Fa0/${idx + 1}`;
     const devPort = cfg.type === 'router' ? 'Gi0/0' : 'Fa0';
 
-    // Link interface
     const iface = dev.interfaces[0];
     if (iface) {
       iface.connectedTo = { deviceId: 'SW1', interfaceId: swPort, cableId };
@@ -155,9 +139,6 @@ export function getStarTopology(): { devices: NetworkDevice[]; cables: NetworkCa
   return { devices, cables };
 }
 
-/**
- * Generate Mesh Topology (4 Routers fully interconnected)
- */
 export function getMeshTopology(): { devices: NetworkDevice[]; cables: NetworkCable[] } {
   const routerCoords = [
     { id: 'R1', x: 380, y: 180, ip: '10.0.1.1' },
@@ -216,9 +197,6 @@ export function getMeshTopology(): { devices: NetworkDevice[]; cables: NetworkCa
   return { devices, cables };
 }
 
-/**
- * Generate Ring Topology (R1 - R2 - R3 - R4 - R5 - R1)
- */
 export function getRingTopology(): { devices: NetworkDevice[]; cables: NetworkCable[] } {
   const cx = 560;
   const cy = 340;
@@ -281,11 +259,7 @@ export function getRingTopology(): { devices: NetworkDevice[]; cables: NetworkCa
   return { devices, cables };
 }
 
-/**
- * Generate Tree Topology (Hierarchical Core -> Dist -> Access)
- */
 export function getTreeTopology(): { devices: NetworkDevice[]; cables: NetworkCable[] } {
-  // Core Router
   const core: NetworkDevice = {
     id: 'R-Core',
     name: 'Core-Router',
@@ -304,7 +278,6 @@ export function getTreeTopology(): { devices: NetworkDevice[]; cables: NetworkCa
     cliConfig: { hostname: 'Core-Router', history: ['enable'] },
   };
 
-  // Distribution Switches
   const sw1: NetworkDevice = {
     id: 'SW-Dist1',
     name: 'Dist-SW1',
@@ -341,7 +314,6 @@ export function getTreeTopology(): { devices: NetworkDevice[]; cables: NetworkCa
     cliConfig: { hostname: 'Dist-SW2', history: ['enable'] },
   };
 
-  // Access PCs
   const pcConfigs = [
     { id: 'PC1', name: 'PC1-Sales', x: 220, y: 460, ip: '10.0.1.10', sw: sw1, swPort: 'Fa0/2' },
     { id: 'PC2', name: 'PC2-Finance', x: 440, y: 460, ip: '10.0.1.11', sw: sw1, swPort: 'Fa0/3' },
@@ -373,7 +345,6 @@ export function getTreeTopology(): { devices: NetworkDevice[]; cables: NetworkCa
     },
   ];
 
-  // Connect core interfaces
   core.interfaces[0].connectedTo = { deviceId: 'SW-Dist1', interfaceId: 'Fa0/1', cableId: 'c-core-dist1' };
   core.interfaces[1].connectedTo = { deviceId: 'SW-Dist2', interfaceId: 'Fa0/1', cableId: 'c-core-dist2' };
   sw1.interfaces[0].connectedTo = { deviceId: 'R-Core', interfaceId: 'Gi0/0', cableId: 'c-core-dist1' };
@@ -430,9 +401,6 @@ export function getTreeTopology(): { devices: NetworkDevice[]; cables: NetworkCa
   return { devices, cables };
 }
 
-/**
- * Generate Bus Topology (Backbone with PC tap-offs)
- */
 export function getBusTopology(): { devices: NetworkDevice[]; cables: NetworkCable[] } {
   const devices: NetworkDevice[] = [];
   const cables: NetworkCable[] = [];
@@ -442,7 +410,6 @@ export function getBusTopology(): { devices: NetworkDevice[]; cables: NetworkCab
   const gap = 180;
   const backboneY = 280;
 
-  // Switches acting as bus taps
   for (let i = 0; i < count; i++) {
     const swId = `SW${i + 1}`;
     const x = startX + i * gap;
@@ -509,7 +476,6 @@ export function getBusTopology(): { devices: NetworkDevice[]; cables: NetworkCab
     devices.push(sw, pc);
   }
 
-  // Interconnect backbone switches sequentially
   for (let i = 0; i < count - 1; i++) {
     const sw1 = devices.find((d) => d.id === `SW${i + 1}`)!;
     const sw2 = devices.find((d) => d.id === `SW${i + 2}`)!;

@@ -29,8 +29,6 @@ interface DevicePropertiesPanelProps {
   onDeleteDevice: (deviceId: string) => void;
   onOpenCLI: (device: NetworkDevice) => void;
   onAddInterface: (device: NetworkDevice) => void;
-  /** The address the backend allocated to this router on the running lab, so
-   *  the canvas shows the IP the routers actually hold. */
   deployedIp?: string;
   deployedArea?: number;
 }
@@ -58,9 +56,6 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
     if (device) {
       setName(device.name);
       setIpAddress(device.ipAddress);
-      // The mask follows from the address, not from what was stored beside it:
-      // a stale 255.255.255.0 next to 10.0.0.3 shows and saves as 255.0.0.0,
-      // the same value the lab would be configured with.
       setSubnetMask(
         device.ipAddress && !isUnassignedIp(device.ipAddress)
           ? classfulMaskFor(device.ipAddress)
@@ -89,21 +84,12 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
   }
 
   const validateAll = (): boolean => {
-    // A device with no address yet is a legitimate state: the backend
-    // allocates the address when a link is drawn, and until then the device
-    // holds none. Requiring one here meant the panel refused to save a name
-    // change on a freshly drawn device, which is a worse answer than "this
-    // device has no address".
     const hasAddress = !isUnassignedIp(ipAddress);
     const ipRes = validateIPv4(ipAddress, 'Primary IP Address', true);
-    // The mask and the gateway belong to an address. With no address there is
-    // nothing for them to disagree with, so they are not required either.
     const maskRes = hasAddress
       ? validateSubnetMask(subnetMask)
       : { isValid: true, cleanedValue: subnetMask };
     const gwRes = validateDefaultGateway(gateway, true);
-    // Both halves can be well-formed and still disagree: 10.0.0.3 wants
-    // 255.0.0.0, so 255.255.255.0 is rejected here rather than saved.
     const pairRes =
       ipRes.isValid && maskRes.isValid && hasAddress
         ? validateIpMaskPair(ipAddress, subnetMask)
@@ -148,13 +134,9 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
 
   const handleIpChange = (val: string) => {
     setIpAddress(val);
-    // An empty field is allowed: it means "not assigned yet", not a typo.
     const res = validateIPv4(val, 'Primary IP Address', true);
     setIpError(res.isValid ? null : res.error || 'Incorrect IP. Please rewrite.');
     if (res.isValid && res.cleanedValue && !isUnassignedIp(res.cleanedValue)) {
-      // Typing 10.0.0.3 shows 255.0.0.0: the class of the address decides
-      // the mask, the way Packet Tracer fills it in, so the stale value in
-      // the mask field never survives a new address.
       setSubnetMask(classfulMaskFor(res.cleanedValue));
       setSubnetError(null);
     }
@@ -162,7 +144,6 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
 
   const handleSubnetChange = (val: string) => {
     setSubnetMask(val);
-    // With no address there is no mask to disagree with.
     if (isUnassignedIp(ipAddress)) {
       setSubnetError(null);
       return;
@@ -198,17 +179,12 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
   const hasFormErrors = !!ipError || !!subnetError || !!gatewayError;
   const activeLinksCount = device.interfaces.filter((i) => i.connectedTo !== null).length;
 
-  // Only the ports that carry a link are worth listing: a spare port has no
-  // address, no peer and nothing the routers ever see. The count of free
-  // ports is reported instead, so the spare capacity is still visible.
   const usedPorts = device.interfaces.filter((i) => i.connectedTo !== null);
   const freePorts = device.interfaces.length - usedPorts.length;
 
   return (
     <div className="w-80 lg:w-88 h-full bg-base border-l border-line flex flex-col overflow-hidden select-none">
-      {/* Scrollable Properties Area */}
       <div className="flex-1 overflow-y-auto p-4 space-y-5">
-        {/* Device Header Card */}
         <div className="p-3.5 rounded-xl bg-panel border border-line shadow-sm flex items-center justify-between">
           <div className="flex items-center space-x-3">
             <DeviceIcon type={device.type} size={48} />
@@ -231,7 +207,6 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
           </button>
         </div>
 
-        {/* Device Status Toggle */}
         <div className="p-3 rounded-xl bg-panel border border-line space-y-2">
           <h4 className="text-xs font-semibold text-accent uppercase tracking-wider flex items-center gap-1.5">
             <Power className="w-3.5 h-3.5" />
@@ -261,7 +236,6 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
           </div>
         </div>
 
-        {/* Basic Configuration Form */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <h4 className="text-xs font-semibold text-accent uppercase tracking-wider flex items-center gap-1.5">
@@ -308,9 +282,6 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
               />
             </div>
 
-            {/* What the running lab has on this router, read back from the
-                backend. Shown beside the editable field so the two cannot be
-                confused: this is what the routers hold right now. */}
             {(deployedIp || deployedArea !== undefined) && (
               <div className="mb-3 p-2.5 rounded-lg bg-sunken border border-line">
                 <div className="text-[10px] font-semibold text-ink-muted uppercase tracking-wider mb-1">
@@ -332,7 +303,6 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
               </div>
             )}
 
-            {/* OSPF area for this router's links */}
             <div>
               <label className="text-[11px] text-ink-soft font-medium">OSPF Area</label>
               <input
@@ -352,7 +322,6 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
               />
             </div>
 
-            {/* Primary IP Address with strict validation */}
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-[11px] text-ink-soft font-medium">Primary IP Address</label>
@@ -393,7 +362,6 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
               )}
             </div>
 
-            {/* Subnet Mask with strict validation */}
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-[11px] text-ink-soft font-medium">Subnet Mask</label>
@@ -434,7 +402,6 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
               )}
             </div>
 
-            {/* Default Gateway with strict validation */}
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-[11px] text-ink-soft font-medium">Default Gateway</label>
@@ -484,7 +451,6 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
           </div>
         </div>
 
-        {/* Interfaces & Ports Section */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between">
             <h4 className="text-xs font-semibold text-accent uppercase tracking-wider flex items-center gap-1.5">
@@ -564,7 +530,6 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
           </p>
         </div>
 
-        {/* Device Information / Hardware Specs */}
         <div className="p-3 rounded-xl bg-panel/50 border border-line space-y-2 text-xs">
           <div className="flex items-center space-x-1.5 text-ink font-semibold mb-1">
             <Info className="w-3.5 h-3.5 text-accent" />
@@ -593,7 +558,6 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
         </div>
       </div>
 
-      {/* CLI Button - ALWAYS FIXED AT BOTTOM, NEVER DISAPPEARS */}
       <div className="p-3 bg-base border-t border-line shrink-0">
         <button
           onClick={() => onOpenCLI(device)}

@@ -3,8 +3,6 @@ import { AlertTriangle, RotateCcw } from 'lucide-react';
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
-  /** Shown instead of the default panel. Used by the auth gate, which has its
-   *  own shell. */
   fallback?: (error: Error, reset: () => void) => React.ReactNode;
 }
 
@@ -12,19 +10,6 @@ interface ErrorBoundaryState {
   error: Error | null;
 }
 
-/**
- * Catches a render-time crash and shows a recoverable panel instead of a blank
- * page.
- *
- * React unmounts the whole tree when a component throws during render, so one
- * bad value from the backend used to leave the user with an empty document and
- * no way forward except reloading. This keeps the failure local and says what
- * happened.
- *
- * The error is reported to the console rather than to a third party: nothing
- * in this project sends telemetry, and the app must not start doing so because
- * a component failed.
- */
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   state: ErrorBoundaryState = { error: null };
 

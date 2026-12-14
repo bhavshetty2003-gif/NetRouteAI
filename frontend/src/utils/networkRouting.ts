@@ -3,21 +3,103 @@ import { NetworkCable, NetworkDevice, PacketHop } from '../types/network';
 export interface RouteDiscoveryResult {
   success: boolean;
   hops: PacketHop[];
-  devicesPath: string[]; // deviceIds in order
+  devicesPath: string[];
   error?: string;
   droppedAtDeviceId?: string;
+  basis: 'measured' | 'canvas';
 }
 
-/**
- * Builds an adjacency graph from active cables and running devices, then finds
- * the shortest path between sourceDeviceId and targetDeviceId using BFS.
- * Only uses cables with status 'active' and devices with status 'running'.
- */
+function downInterface(
+  hops: PacketHop[],
+  deviceMap: Map<string, NetworkDevice>
+): { error: string; droppedAtDeviceId: string } | null {
+  for (const hop of hops) {
+    const fromDev = deviceMap.get(hop.fromDeviceId);
+    const toDev = deviceMap.get(hop.toDeviceId);
+
+    const fromIf = fromDev?.interfaces.find((i) => i.id === hop.fromPort);
+    const toIf = toDev?.interfaces.find((i) => i.id === hop.toPort);
+
+    if (fromIf?.status === 'down') {
+      return {
+        error: `Interface ${hop.fromPort} on ${fromDev?.name || hop.fromDeviceId} is administratively DOWN`,
+        droppedAtDeviceId: hop.fromDeviceId,
+      };
+    }
+
+    if (toIf?.status === 'down') {
+      return {
+        error: `Interface ${hop.toPort} on ${toDev?.name || hop.toDeviceId} is administratively DOWN`,
+        droppedAtDeviceId: hop.toDeviceId,
+      };
+    }
+  }
+  return null;
+}
+
+export function routeAlongPath(
+  sourceDeviceId: string,
+  targetDeviceId: string,
+  devices: NetworkDevice[],
+  cables: NetworkCable[],
+  chain: string[]
+): RouteDiscoveryResult | null {
+  if (
+    chain.length < 2 ||
+    chain[0] !== sourceDeviceId ||
+    chain[chain.length - 1] !== targetDeviceId
+  ) {
+    return null;
+  }
+
+  const deviceMap = new Map<string, NetworkDevice>();
+  devices.forEach((d) => deviceMap.set(d.id, d));
+
+  const hops: PacketHop[] = [];
+
+  for (let i = 0; i < chain.length - 1; i++) {
+    const fromDeviceId = chain[i];
+    const toDeviceId = chain[i + 1];
+    if (fromDeviceId === toDeviceId) return null;
+
+    const fromDev = deviceMap.get(fromDeviceId);
+    const toDev = deviceMap.get(toDeviceId);
+    if (!fromDev || !toDev) return null;
+    if (fromDev.status !== 'running' || toDev.status !== 'running') return null;
+
+    const cable = cables.find(
+      (c) =>
+        c.status === 'active' &&
+        ((c.fromDeviceId === fromDeviceId && c.toDeviceId === toDeviceId) ||
+          (c.fromDeviceId === toDeviceId && c.toDeviceId === fromDeviceId))
+    );
+    if (!cable) return null;
+
+    const forwards = cable.fromDeviceId === fromDeviceId;
+    hops.push({
+      fromDeviceId,
+      toDeviceId,
+      cableId: cable.id,
+      hopIndex: i,
+      fromPort: forwards ? cable.fromPort : cable.toPort,
+      toPort: forwards ? cable.toPort : cable.fromPort,
+    });
+  }
+
+  const down = downInterface(hops, deviceMap);
+  if (down) {
+    return { success: false, hops, devicesPath: chain, basis: 'measured', ...down };
+  }
+
+  return { success: true, hops, devicesPath: chain, basis: 'measured' };
+}
+
 export function discoverRoute(
   sourceDeviceId: string,
   targetDeviceId: string,
   devices: NetworkDevice[],
-  cables: NetworkCable[]
+  cables: NetworkCable[],
+  preferredPath?: string[]
 ): RouteDiscoveryResult {
   if (sourceDeviceId === targetDeviceId) {
     return {
@@ -25,6 +107,7 @@ export function discoverRoute(
       hops: [],
       devicesPath: [sourceDeviceId],
       error: 'Source and destination cannot be the same device',
+      basis: 'canvas',
     };
   }
 
@@ -40,16 +123,17 @@ export function discoverRoute(
       hops: [],
       devicesPath: [],
       error: 'Source or target device not found in topology',
+      basis: 'canvas',
     };
   }
 
-  // Check device status — stopped devices are ignored
   if (sourceDevice.status === 'stopped') {
     return {
       success: false,
       hops: [],
       devicesPath: [],
       error: `Source device '${sourceDevice.name}' is stopped`,
+      basis: 'canvas',
     };
   }
   if (targetDevice.status === 'stopped') {
@@ -58,10 +142,21 @@ export function discoverRoute(
       hops: [],
       devicesPath: [],
       error: `Target device '${targetDevice.name}' is stopped`,
+      basis: 'canvas',
     };
   }
 
-  // Build adjacency list — only active cables and running devices
+  if (preferredPath && preferredPath.length >= 2) {
+    const measured = routeAlongPath(
+      sourceDeviceId,
+      targetDeviceId,
+      devices,
+      cables,
+      preferredPath
+    );
+    if (measured) return measured;
+  }
+
   interface Edge {
     neighborId: string;
     cable: NetworkCable;
@@ -75,10 +170,8 @@ export function discoverRoute(
   });
 
   cables.forEach((cable) => {
-    // Skip down cables
     if (cable.status !== 'active') return;
 
-    // Skip cables connected to stopped devices
     const fromDev = deviceMap.get(cable.fromDeviceId);
     const toDev = deviceMap.get(cable.toDeviceId);
     if (!fromDev || !toDev) return;
@@ -102,7 +195,6 @@ export function discoverRoute(
     });
   });
 
-  // BFS Queue: [currentDeviceId, pathOfHops, visitedDeviceIds]
   interface QueueItem {
     deviceId: string;
     hops: PacketHop[];
@@ -124,39 +216,22 @@ export function discoverRoute(
     const current = queue.shift()!;
 
     if (current.deviceId === targetDeviceId) {
-      // Validate interface status along the path to simulate packet drops if interfaces are administratively down
-      for (const hop of current.hops) {
-        const fromDev = deviceMap.get(hop.fromDeviceId);
-        const toDev = deviceMap.get(hop.toDeviceId);
-
-        const fromIf = fromDev?.interfaces.find((i) => i.id === hop.fromPort);
-        const toIf = toDev?.interfaces.find((i) => i.id === hop.toPort);
-
-        if (fromIf?.status === 'down') {
-          return {
-            success: false,
-            hops: current.hops,
-            devicesPath: current.devicePath,
-            error: `Interface ${hop.fromPort} on ${fromDev?.name || hop.fromDeviceId} is administratively DOWN`,
-            droppedAtDeviceId: hop.fromDeviceId,
-          };
-        }
-
-        if (toIf?.status === 'down') {
-          return {
-            success: false,
-            hops: current.hops,
-            devicesPath: current.devicePath,
-            error: `Interface ${hop.toPort} on ${toDev?.name || hop.toDeviceId} is administratively DOWN`,
-            droppedAtDeviceId: hop.toDeviceId,
-          };
-        }
+      const down = downInterface(current.hops, deviceMap);
+      if (down) {
+        return {
+          success: false,
+          hops: current.hops,
+          devicesPath: current.devicePath,
+          basis: 'canvas',
+          ...down,
+        };
       }
 
       return {
         success: true,
         hops: current.hops,
         devicesPath: current.devicePath,
+        basis: 'canvas',
       };
     }
 
@@ -188,12 +263,10 @@ export function discoverRoute(
     hops: [],
     devicesPath: [],
     error: `No route found between ${sourceDevice.name} and ${targetDevice.name}. Verify cable connections.`,
+    basis: 'canvas',
   };
 }
 
-/**
- * Calculates point on a quadratic bezier curve or straight line at progress t (0 <= t <= 1)
- */
 export function getPointOnCable(
   x1: number,
   y1: number,
@@ -205,14 +278,12 @@ export function getPointOnCable(
   const clampedT = Math.max(0, Math.min(1, t));
 
   if (!controlPoint) {
-    // Pure straight line
     return {
       x: x1 + (x2 - x1) * clampedT,
       y: y1 + (y2 - y1) * clampedT,
     };
   }
 
-  // Quadratic Bézier curve: B(t) = (1-t)^2 P0 + 2(1-t)t P1 + t^2 P2
   const u = 1 - clampedT;
   const tt = clampedT * clampedT;
   const uu = u * u;

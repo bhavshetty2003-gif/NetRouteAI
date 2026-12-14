@@ -1,25 +1,4 @@
-"""Registration, login, sessions, password reset and Google sign-in.
-
-Passwords are verified against a bcrypt hash and never stored. Google sign-in
-verifies the ID token Google Identity Services hands the browser against Google's
-own published public keys -- the signature is checked, the `aud` claim is checked
-against *this* project's client id, and the expiry is checked. A token minted for
-a different application is therefore rejected here even though it is a perfectly
-valid Google token.
-
-HOW TO ENABLE GOOGLE SIGN-IN
-----------------------------
-1. Open https://console.cloud.google.com/ -> create a project.
-2. APIs & Services -> Credentials -> Create credentials -> OAuth client ID.
-3. Choose "Web application". Under "Authorized JavaScript origins" add the exact
-   origin you serve the frontend from, e.g. `http://localhost:3000`.
-4. Copy the Client ID.
-5. Paste it into GOOGLE_CLIENT_ID below (or set the GOOGLE_CLIENT_ID environment
-   variable, which takes precedence).
-
-Until a client id is set, `/api/auth/google` returns 503 and the frontend hides
-the Google button rather than showing one that cannot work.
-"""
+"""Registration, login, sessions, password reset and Google sign-in."""
 
 from __future__ import annotations
 
@@ -42,25 +21,8 @@ from auth_db import ValidationError
 
 logger = logging.getLogger("netroute.auth")
 
-# --------------------------------------------------------------------------- #
-# PASTE YOUR GOOGLE CLIENT ID HERE
-# --------------------------------------------------------------------------- #
-# The Client ID from Google Cloud Console -> Credentials -> OAuth client ID.
-# Example shape: "123456789012-abcdefghijklmnopqrstuvwxyz.apps.googleusercontent.com"
-# Leave it empty and the Google button stays hidden instead of failing.
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
 
-# Whether a password-reset code may be returned in the HTTP response.
-#
-# There is no SMTP configuration in this project, so a reset code has nowhere to
-# be *sent*. It used to be returned in the response body so the flow was usable,
-# which is an account-takeover bug: anyone who knows a registered address could
-# ask for a code, be handed it, and reset that account's password.
-#
-# The code is now always written to this server's log (so an operator can still
-# complete the flow on a machine they control) and is only echoed over HTTP when
-# `AUTH_EXPOSE_RESET_CODES=1` is set deliberately -- for a local demo, not for a
-# deployment. Wire up SMTP in `request_password_reset` and the question goes away.
 EXPOSE_RESET_CODES = os.environ.get("AUTH_EXPOSE_RESET_CODES", "").strip().lower() in {
     "1",
     "true",
@@ -70,14 +32,9 @@ EXPOSE_RESET_CODES = os.environ.get("AUTH_EXPOSE_RESET_CODES", "").strip().lower
 
 GOOGLE_CERTS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
-# Google's keys rotate; cache them briefly so a burst of sign-ins does not
-# refetch, but not so long that a rotation leaves sign-in broken.
 _CERT_TTL_SECONDS = 3600
 _certs_cache: dict[str, Any] = {"fetched_at": 0.0, "keys": {}}
 
-# A Google identity that has been verified but has no account yet. This is a
-# short-lived signed blob, not a session: it authorises creating the one account
-# and nothing else, and it expires quickly.
 PENDING_TTL_SECONDS = 900
 _PENDING_SECRET = os.environ.get(
     "NETROUTEAI_PENDING_SECRET", os.urandom(32).hex()
@@ -85,7 +42,7 @@ _PENDING_SECRET = os.environ.get(
 
 
 class AuthError(Exception):
-    """A caller-facing authentication failure. `status` is the HTTP code."""
+    """Auth error."""
 
     def __init__(self, message: str, status: int = 400, field: str | None = None):
         super().__init__(message)
@@ -94,9 +51,6 @@ class AuthError(Exception):
         self.field = field
 
 
-# --------------------------------------------------------------------------- #
-# Google ID token verification
-# --------------------------------------------------------------------------- #
 def _google_public_keys() -> dict[str, rsa.RSAPublicKey]:
     now = time.time()
     if now - _certs_cache["fetched_at"] < _CERT_TTL_SECONDS and _certs_cache["keys"]:
@@ -109,13 +63,6 @@ def _google_public_keys() -> dict[str, rsa.RSAPublicKey]:
     keys: dict[str, rsa.RSAPublicKey] = {}
     for entry in payload.get("keys", []):
         try:
-            # A JWK carries `n` and `e` as base64url-encoded *big-endian
-            # integers*, not as a DER-encoded key. Decoding `n` with
-            # `load_der_public_key` throws for every real Google key, and the
-            # bare `except` below would then swallow it and leave the cache
-            # empty -- so sign-in would fail with "could not read Google's
-            # signing keys" no matter how correct the token was. Rebuild the key
-            # from the two integers instead.
             modulus = int.from_bytes(
                 base64.urlsafe_b64decode(entry["n"] + "=" * (-len(entry["n"]) % 4)),
                 "big",
@@ -137,11 +84,7 @@ def _google_public_keys() -> dict[str, rsa.RSAPublicKey]:
 
 
 def verify_google_token(credential: str) -> dict[str, Any]:
-    """Verify a Google ID token and return its claims.
-
-    Raises `AuthError` for anything that is not a currently-valid token issued
-    to this project by Google.
-    """
+    """Verify google token."""
     if not GOOGLE_CLIENT_ID:
         raise AuthError(
             "Google sign-in is not configured on this server.", status=503
@@ -167,8 +110,6 @@ def verify_google_token(credential: str) -> dict[str, Any]:
         raise AuthError("Malformed Google credential.", status=400) from exc
 
     if header.get("alg") != "RS256":
-        # Refusing anything but RS256 blocks the `alg: none` and HMAC confusion
-        # tricks, where an attacker signs a token with a public key as the secret.
         raise AuthError("Unexpected Google token algorithm.", status=400)
 
     key = _google_public_keys().get(header.get("kid", ""))
@@ -194,9 +135,6 @@ def verify_google_token(credential: str) -> dict[str, Any]:
     if expiry and expiry < now:
         raise AuthError("Google token has expired. Please sign in again.", status=400)
 
-    # An unverified Google email must not be allowed to claim an existing
-    # account, or anyone able to add an unverified address to a Google profile
-    # could take over that account by signing in with it.
     if not claims.get("email_verified"):
         raise AuthError(
             "Your Google account's email is not verified, so it cannot be used to sign in.",
@@ -206,9 +144,6 @@ def verify_google_token(credential: str) -> dict[str, Any]:
     return claims
 
 
-# --------------------------------------------------------------------------- #
-# Pending Google registrations
-# --------------------------------------------------------------------------- #
 def make_pending_token(claims: dict[str, Any]) -> str:
     body = {
         "sub": claims["sub"],
@@ -237,9 +172,6 @@ def read_pending_token(token: str) -> dict[str, Any]:
     return body
 
 
-# --------------------------------------------------------------------------- #
-# Registration / login
-# --------------------------------------------------------------------------- #
 def register(
     name: str,
     age: int,
@@ -248,7 +180,7 @@ def register(
     password: str,
     confirm: str,
 ) -> tuple[dict[str, Any], str]:
-    """Create an account and sign it in. Returns `(user, session_token)`."""
+    """Register."""
     try:
         clean_name, clean_email = auth_db.validate_registration(
             name, age, email, mobile, password, confirm
@@ -280,8 +212,6 @@ def register(
 def login(email: str, password: str) -> tuple[dict[str, Any], str]:
     row = auth_db.get_user_by_email(email)
     if row is None:
-        # Still spend the bcrypt time on a dummy hash so the response does not
-        # reveal whether the address is registered.
         auth_db.verify_password(password, "$2b$12$" + "." * 53)
         raise AuthError("Email or password is incorrect.", status=401)
 
@@ -299,13 +229,7 @@ def login(email: str, password: str) -> tuple[dict[str, Any], str]:
 
 
 def google_sign_in(credential: str) -> dict[str, Any]:
-    """Sign in with a Google ID token, or ask for the missing profile fields.
-
-    Google supplies an identity and a verified email, but not the age and mobile
-    number this project's registration requires. A brand-new Google identity is
-    therefore verified and handed back as a pending registration rather than
-    creating a half-populated account.
-    """
+    """Google sign in."""
     claims = verify_google_token(credential)
     sub = claims["sub"]
     email = (claims.get("email") or "").strip().lower()
@@ -316,9 +240,6 @@ def google_sign_in(credential: str) -> dict[str, Any]:
     if row is None:
         existing = auth_db.get_user_by_email(email)
         if existing is not None:
-            # Same verified address, first time signing in with Google: attach
-            # the identity to the account they already made rather than creating
-            # a duplicate.
             if existing["google_sub"] and existing["google_sub"] != sub:
                 raise AuthError(
                     "That email is already linked to a different Google account.",
@@ -346,7 +267,7 @@ def google_sign_in(credential: str) -> dict[str, Any]:
 def google_complete_profile(
     pending_token: str, age: int, mobile: str, name: str | None = None
 ) -> tuple[dict[str, Any], str]:
-    """Create the account for a verified Google identity, then sign it in."""
+    """"""
     body = read_pending_token(pending_token)
     email = body["email"]
     sub = body["sub"]
@@ -376,22 +297,13 @@ def google_complete_profile(
 
 
 def request_password_reset(email: str) -> dict[str, Any]:
-    """Issue a reset code for an account.
-
-    The response never says whether the address is registered -- that would turn
-    this endpoint into an account-enumeration oracle.
-    """
+    """Request password reset."""
     row = auth_db.get_user_by_email(email)
     if row is None:
         return {"sent": True, "delivery": "none", "expires_in_minutes": auth_db.RESET_MINUTES}
 
     code, expires = auth_db.create_reset_code(row["id"])
 
-    # There is no SMTP configuration in this project, so the code cannot be
-    # emailed. It is written to this server's log instead, which keeps the flow
-    # workable for an operator without handing the code to whoever asked for it:
-    # a response that carries the code is an account takeover for anyone who
-    # knows the address. Wire up `smtplib` here to send it for real.
     logger.warning(
         "Password reset code for %s: %s (expires %s). "
         "It is in this log because no mail transport is configured; "
@@ -439,9 +351,6 @@ def complete_password_reset(email: str, code: str, password: str, confirm: str) 
 
     auth_db.set_password(claimed["user_id"], password)
 
-    # Every existing session for the account is dropped: whoever asked for the
-    # reset may be responding to a compromise, and the point of resetting is
-    # that whoever had the old session loses it.
     import auth_db as _db
 
     conn = _db.get_auth_db()
@@ -455,7 +364,7 @@ def complete_password_reset(email: str, code: str, password: str, confirm: str) 
 def update_profile(
     user_id: int, name: str | None, age: int | None, mobile: str | None
 ) -> dict[str, Any]:
-    """Update the editable fields. Email is never accepted here."""
+    """Update profile."""
     current = auth_db.get_user_by_id(user_id)
     if current is None:
         raise AuthError("Account not found.", status=404)

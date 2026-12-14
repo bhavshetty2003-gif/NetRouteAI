@@ -16,7 +16,6 @@ interface NavbarProps {
   activeTab?: ActiveNavTab;
   onNavigate?: (tab: ActiveNavTab) => void;
   onSearchQuery?: (query: string) => void;
-  /** The signed-in account. The pill is only rendered when this is set. */
   user?: AuthUser | null;
   onUserUpdated?: (user: AuthUser) => void;
   onSignOut?: () => void;
@@ -31,10 +30,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   onUserUpdated,
   onSignOut,
 }) => {
-  // Read from the document rather than initialised to `true`: `index.html` has
-  // already applied the stored preference (or the OS one) to <html> before
-  // React mounts, so a hardcoded default would show the wrong icon on every
-  // reload in the cream theme.
   const [theme, setTheme] = useState<Theme>(() => currentTheme());
 
   return (
@@ -42,7 +37,6 @@ export const Navbar: React.FC<NavbarProps> = ({
       id="app-navbar"
       className="h-14 bg-panel border-b border-line/90 px-4 flex items-center justify-between select-none z-40 shrink-0"
     >
-      {/* Brand & Page Title */}
       <div className="flex items-center space-x-3">
         <div className="flex items-center space-x-3 text-left">
           <div className="p-2 rounded-xl bg-accent-soft border border-accent/40 text-accent shadow-md shadow-lift-strong">
@@ -61,7 +55,6 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </div>
 
-        {/* Current Active Workspace Indicator */}
         <div className="hidden sm:flex items-center space-x-2 pl-3 ml-2 border-l border-line">
           <span className="text-xs font-mono font-semibold px-2.5 py-1 rounded-lg bg-panel border border-line text-accent capitalize">
             {activeTab === 'designer' ? 'Network Designer' : activeTab}
@@ -69,9 +62,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      {/* Right Controls: Stats, Notifications, Theme, Profile */}
       <div className="flex items-center space-x-3">
-        {/* Quick Launch Designer CTA Button */}
         {activeTab !== 'designer' && (
           <button
             id="navbar-launch-designer-btn"
@@ -83,7 +74,6 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
         )}
 
-        {/* Topology Quick Stats */}
         <div className="hidden lg:flex items-center space-x-3 px-3 py-1 rounded-xl bg-panel/80 border border-line text-xs font-mono text-ink-soft">
           <div className="flex items-center space-x-1.5">
             <span className="w-2 h-2 rounded-full bg-ok animate-pulse" />
@@ -97,7 +87,6 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </div>
 
-        {/* Theme Toggle */}
         <button
           id="navbar-theme-toggle"
           onClick={() => setTheme(toggleTheme())}
@@ -109,18 +98,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           {theme === 'dark' ? <Moon className="w-4 h-4 text-accent" /> : <Sun className="w-4 h-4 text-warn" />}
         </button>
 
-        {/* There used to be a notifications bell here. It carried three
-            hardcoded lines -- "R1 and R2 formed bidirectional peer on Gi0/1",
-            "All 6 initial network devices operational" -- and a permanent
-            unread dot with a "3 New" counter. None of it was ever measured:
-            the strings were compiled into the bundle, and the counter was a
-            literal. A bell is an invitation to read the badge as news about
-            the network, so a bell that always shows news is worse than no
-            bell. It is gone until there is something real to report. */}
 
-        {/* The signed-in account. This used to be a hardcoded "NetEng User /
-            CCNA / CCNP Sim" pill, which asserted an identity that did not
-            exist and changed nothing when clicked. */}
         {user && onUserUpdated && onSignOut && (
           <div id="navbar-profile">
             <ProfileMenu user={user} onUpdated={onUserUpdated} onSignOut={onSignOut} />

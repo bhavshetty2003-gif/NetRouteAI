@@ -1,16 +1,4 @@
-"""Live discovery of the Docker/FRR OSPF lab.
-
-The lab topology is *discovered* from the Docker daemon rather than hardcoded, so
-it always reflects the containers that are actually running. Discovery uses:
-
-  * container list      -> device names + running state
-  * container inspect   -> per-interface IPv4 addresses
-  * network inspect     -> which containers share a bridge (i.e. a wire)
-
-A shared bridge becomes a link in the lab graph. The result is a topology in the
-same shape the rest of the backend uses (devices/links) so it can be fed to the
-routing services unchanged.
-"""
+"""Live discovery of the Docker/FRR OSPF lab."""
 
 from __future__ import annotations
 
@@ -23,14 +11,10 @@ from typing import Any
 import docker
 from docker.errors import DockerException, NotFound
 
-# Container name -> logical device type
 _ROUTER_RE = re.compile(r"^r\d+$", re.IGNORECASE)
 _SWITCH_RE = re.compile(r"^(sw|switch)\d+$", re.IGNORECASE)
 _PC_RE = re.compile(r"^(pc|host|h)\d+$", re.IGNORECASE)
 
-# A bridge holding exactly two routers is a routed point-to-point segment;
-# anything else is a LAN stub. `kind` is decided from the members themselves
-# rather than from the address range, so it holds for any addressing plan.
 
 
 def _client() -> docker.DockerClient | None:
@@ -51,13 +35,7 @@ def _device_type(name: str) -> str:
 
 
 def _exec_stdout(result) -> str:
-    """Decode an `exec_run(demux=True)` result.
-
-    With `demux=True` the docker SDK puts a `(stdout, stderr)` tuple in
-    `.output`, so `res.output.decode()` raises `AttributeError`. Callers that
-    swallowed that fell through to a fallback that *invents* interface names,
-    which is how addresses ended up attributed to the wrong `ethN`.
-    """
+    """Exec stdout."""
     raw = getattr(result, "output", None)
     if isinstance(raw, (tuple, list)):
         raw = raw[0] if raw else None
@@ -67,12 +45,7 @@ def _exec_stdout(result) -> str:
 
 
 def _interfaces(container) -> dict[str, str]:
-    """Return {interface_name: ipv4} for a container, ignoring loopback.
-
-    Interface names come from `ip -o -4 addr` inside the container because the
-    Docker API exposes networks, not kernel interface names -- and the kernel
-    names (eth0, eth1, ...) are what `tc`/`ip -s link` need.
-    """
+    """Interfaces."""
     try:
         output = _exec_stdout(
             container.exec_run(["ip", "-o", "-4", "addr", "show"], demux=True)
@@ -93,12 +66,6 @@ def _interfaces(container) -> dict[str, str]:
     if out:
         return out
 
-    # Fallback: Docker network settings. These carry the address but NOT the
-    # kernel interface name, and Docker hands the names out in an order that is
-    # not the one it reports networks in. Numbering them `eth0..ethN` here
-    # silently mislabels every interface, so each address is keyed by its
-    # network instead. A caller that needs a real interface for `tc`/`ip link`
-    # then fails loudly rather than impairing an unrelated link.
     try:
         netattrs = container.attrs["NetworkSettings"]["Networks"]
     except (KeyError, TypeError):
@@ -111,12 +78,7 @@ def _interfaces(container) -> dict[str, str]:
 
 
 def _shared_networks(client) -> dict[str, dict[str, str]]:
-    """Map bridge network name -> {container_name: ipv4} for multi-member bridges.
-
-    Each network is inspected individually: the list/summary endpoints omit
-    the `Containers` map, so only `network(id)` reveals which containers (and
-    with which addresses) share a bridge.
-    """
+    """Shared networks."""
     shared: dict[str, dict[str, str]] = {}
     try:
         summaries = client.api.networks()
@@ -136,9 +98,6 @@ def _shared_networks(client) -> dict[str, dict[str, str]]:
         if len(containers) < 2:
             continue
 
-        # Keep the prefix length. It is the only place the real subnet of a
-        # bridge can be read from, and callers used to reconstruct it from a
-        # hardcoded /29.
         members = {
             c.get("Name"): (c.get("IPv4Address") or "")
             for c in containers.values()
@@ -155,16 +114,7 @@ def _cached_discovery(ttl_bucket: int) -> dict[str, Any]:  # pragma: no cover - 
 
 
 def discover_lab(ttl: float = 10.0) -> dict[str, Any]:
-    """Discover the running lab. Cached for `ttl` seconds.
-
-    Returns a dict with:
-      online         bool   - whether a usable lab was found
-      devices        list   - [{id, type, name, status, addresses: {iface: ip}}]
-      links          list   - [{id, source, target, subnet, kind, members}]
-      container_map  dict   - device id -> container name
-      ip_index       dict   - device id -> primary ipv4
-      error          str|None
-    """
+    """Discover lab."""
     bucket = int(time.time() / max(ttl, 0.001))
     return _cached_discovery(bucket)
 
@@ -216,7 +166,6 @@ def _discover() -> dict[str, Any]:
         )
         container_map[device_id] = name
         if addrs:
-            # Primary address = first non-loopback, deterministic by sort
             ip_index[device_id] = sorted(addrs.items(), key=lambda kv: int(kv[0][2:]) if kv[0][2:].isdigit() else 0)[0][1]
 
     links: list[dict[str, Any]] = []
@@ -234,12 +183,6 @@ def _discover() -> dict[str, Any]:
         if len(present) < 2:
             continue
 
-        # The subnet is read from the address Docker actually configured, prefix
-        # included. Reconstructing it with a hardcoded /29 broke every link that
-        # used a different prefix: each membership test downstream
-        # (`_in_subnet`, cost lookup, hop measurement, steering) then failed and
-        # the link was silently dropped from the graph -- the symptom users saw
-        # as "no valid path" on a topology that plainly had one.
         subnet: str | None = None
         for member in present:
             try:
@@ -250,10 +193,6 @@ def _discover() -> dict[str, Any]:
         if subnet is None:
             continue
 
-        # A routed point-to-point segment is two routers and nothing else. The
-        # old test -- "does the subnet start with 10." -- was a placeholder that
-        # demoted every link outside 10/8 to a LAN, and `lab_graph` then refused
-        # to route over it.
         kind = (
             "transit"
             if len(present) == 2
@@ -287,7 +226,7 @@ def _discover() -> dict[str, Any]:
 
 
 def lab_to_topology(lab: dict[str, Any]) -> dict[str, Any]:
-    """Convert a discovered lab into the backend topology dict shape."""
+    """Lab to topology."""
     devices = [
         {
             "id": d["id"],
@@ -312,7 +251,7 @@ def lab_to_topology(lab: dict[str, Any]) -> dict[str, Any]:
 
 
 def adjacency(lab: dict[str, Any]) -> dict[str, set[str]]:
-    """Neighbour sets for the lab graph (transit links only carry OSPF)."""
+    """Adjacency."""
     adj: dict[str, set[str]] = {d["id"]: set() for d in lab["devices"]}
     for link in lab["links"]:
         if link["kind"] != "transit":
