@@ -49,9 +49,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <span className="text-accent font-mono">AI</span>
               </h1>
             </div>
-            <p className="text-[11px] text-ink-muted hidden sm:block">
-              Network Topology Designer & Packet Simulator
-            </p>
           </div>
         </div>
 

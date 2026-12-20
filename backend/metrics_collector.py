@@ -14,8 +14,6 @@ from docker.errors import DockerException, NotFound
 
 from lab_topology import discover_lab
 
-DEFAULT_LINK_SPEED_MBPS = 1000.0
-
 _POOL = ThreadPoolExecutor(max_workers=16, thread_name_prefix="metric")
 
 _PING_STATS = re.compile(
@@ -588,6 +586,26 @@ def parse_ospf_process(output: str) -> dict[str, Any]:
     return info
 
 
+def interface_speed_mbps(
+    client, container_name: str, interface: str | None
+) -> float | None:
+    """Kernel-reported interface speed, or None when the kernel reports none.
+
+    Utilization must never be computed from an assumed link speed.
+    """
+    if not interface:
+        return None
+    try:
+        container = _container(client, container_name)
+        _, out = _exec(
+            container, ["cat", f"/sys/class/net/{interface}/speed"], timeout=5
+        )
+        speed = int(str(out).strip())
+    except Exception:  # noqa: BLE001 - docker and virtual interfaces vary
+        return None
+    return None if speed <= 0 else float(speed)
+
+
 def measure_bandwidth(
     client,
     container_name: str,
@@ -696,6 +714,8 @@ def measure_bandwidth(
             merged["rx_bytes"] += counters_["rx_bytes"]
             merged["tx_bytes"] += counters_["tx_bytes"]
 
+    speed = interface_speed_mbps(client, container_name, busiest)
+
     return {
         "container": container_name,
         "measured_interface": busiest,
@@ -710,9 +730,13 @@ def measure_bandwidth(
         "throughput_max_mbps": round(ordered[-1], 3),
         "throughput_samples_mbps": [round(rate, 3) for rate in rates],
         "spread_percent": spread_percent,
-        "utilization_percent": round(
-            min(100.0, median / DEFAULT_LINK_SPEED_MBPS * 100),
-            3,
+        "utilization_percent": (
+            round(min(100.0, median / speed * 100), 3) if speed else None
+        ),
+        "utilization_basis": (
+            "kernel-reported interface speed"
+            if speed is not None
+            else "not available (kernel reports no interface speed)"
         ),
     }
 

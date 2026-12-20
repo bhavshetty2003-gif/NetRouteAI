@@ -1143,7 +1143,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                         onUpdateCableControlPoint(cable.id, null);
                       }}
                     />
-                    <title>Drag to bend cable • Double click to straighten</title>
                   </g>
                 )}
 
@@ -1472,7 +1471,7 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
                       : ''
                   }`}
                 >
-                  <span>{item.text || 'Double-click to type'}</span>
+                  <span>{item.text || ''}</span>
                   {item.isLocked && <Lock className="inline-block w-3 h-3 ml-1 text-warn" />}
                 </div>
               )}
@@ -1541,20 +1540,6 @@ export const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
           <RotateCcw className="w-3.5 h-3.5" />
         </button>
       </div>
-
-      {isConnectMode && (
-        <div
-          id="connect-mode-banner"
-          className="absolute top-4 left-1/2 -translate-x-1/2 bg-accent-soft/90 backdrop-blur-md border border-accent/60 rounded-full px-4 py-1.5 text-xs text-accent font-medium flex items-center space-x-2 shadow-xl shadow-lift-strong z-30 animate-pulse"
-        >
-          <span className="w-2 h-2 rounded-full bg-accent animate-ping" />
-          <span>
-            {connectSourceDevice
-              ? `Connecting from ${connectSourceDevice.name}. Click destination device.`
-              : 'Click any source device to start connecting.'}
-          </span>
-        </div>
-      )}
 
       {simulationState.active && (
         <div

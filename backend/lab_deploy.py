@@ -670,6 +670,41 @@ def _read_interfaces(client, plan: dict[str, Any], deadline: float) -> dict[str,
     return readings
 
 
+def _virtual_links(plan: dict[str, Any]) -> dict[str, list[tuple[int, str]]]:
+    routers = plan.get("routers", [])
+    by_id = {router["id"]: router for router in routers}
+    areas_by_router: dict[str, set[int]] = {router["id"]: set() for router in routers}
+    routers_by_area: dict[int, set[str]] = {}
+
+    for link in plan.get("links", []):
+        source = link.get("source")
+        target = link.get("target")
+        if source not in by_id or target not in by_id:
+            continue
+        area = _area_to_int(link.get("area", 0))
+        areas_by_router[source].add(area)
+        areas_by_router[target].add(area)
+        routers_by_area.setdefault(area, set()).update((source, target))
+
+    backbone = {rid for rid, areas in areas_by_router.items() if 0 in areas}
+    pairs: set[tuple[str, int, str]] = set()
+    for rid, areas in areas_by_router.items():
+        if rid in backbone or len(areas) < 2:
+            continue
+        for area in sorted(areas):
+            if area == 0:
+                continue
+            peers = sorted(routers_by_area.get(area, set()) & backbone)
+            if peers:
+                pairs.add((rid, area, peers[0]))
+
+    links: dict[str, list[tuple[int, str]]] = {rid: [] for rid in by_id}
+    for rid, area, peer in sorted(pairs):
+        links[rid].append((area, by_id[peer]["router_id"]))
+        links[peer].append((area, by_id[rid]["router_id"]))
+    return {rid: sorted(entries) for rid, entries in links.items()}
+
+
 def _write_configs(plan: dict[str, Any], readings: dict[str, dict[str, str]]) -> bool:
     """Write configs."""
     by_address = {
@@ -678,6 +713,7 @@ def _write_configs(plan: dict[str, Any], readings: dict[str, dict[str, str]]) ->
         for ip in (link["source_ip"], link["target_ip"])
     }
     changed = False
+    virtual_links = _virtual_links(plan)
 
     for router in plan["routers"]:
         container = router["container"]
@@ -699,11 +735,12 @@ def _write_configs(plan: dict[str, Any], readings: dict[str, dict[str, str]]) ->
                 f"exit\n!\n"
             )
 
-        config = (
-            FRR_HEADER.format(hostname=router["name"])
-            + body
-            + f"router ospf\n ospf router-id {router['router_id']}\nexit\n!\n"
-        )
+        ospf = f"router ospf\n ospf router-id {router['router_id']}\n"
+        for area, peer_id in virtual_links.get(router["id"], []):
+            ospf += f" area {area} virtual-link {peer_id}\n"
+        ospf += "exit\n!\n"
+
+        config = FRR_HEADER.format(hostname=router["name"]) + body + ospf
         path = os.path.join(LAB_DIR, container, "frr.conf")
         try:
             with open(path) as handle:
@@ -798,6 +835,7 @@ def configure(
     _write_configs(plan, readings)
 
     problems: list[str] = []
+    virtual_links = _virtual_links(plan)
     for attempt in range(1, max_attempts + 1):
         problems = []
         for router in plan["routers"]:
@@ -806,6 +844,8 @@ def configure(
 
             iface_for_ip = {ip: iface for iface, ip in observed.items()}
             commands: list[str] = ["router ospf", f"ospf router-id {router['router_id']}"]
+            for area, peer_id in virtual_links.get(router["id"], []):
+                commands.append(f"area {area} virtual-link {peer_id}")
             existing = _read_ospf_interfaces(client, container)
 
             for link in plan["links"]:
@@ -962,6 +1002,17 @@ def _remove_lab_resources(client) -> list[str]:
             removed.append(network.name)
         except DockerException:
             continue
+
+    deadline = time.time() + 15.0
+    while time.time() < deadline:
+        try:
+            remaining_containers = client.containers.list(all=True, filters={"label": label})
+            remaining_networks = client.networks.list(filters={"label": label})
+        except DockerException:
+            break
+        if not remaining_containers and not remaining_networks:
+            break
+        time.sleep(0.2)
     return removed
 
 
@@ -1001,7 +1052,7 @@ def deployed_lab_running() -> bool:
 
 
 
-_CONVERGE_TIMEOUT = 90.0
+_CONVERGE_TIMEOUT = 120.0
 
 _CONVERGE_POLL = 2.0
 
@@ -1053,6 +1104,15 @@ def _expected_adjacency_counts(plan: dict[str, Any]) -> dict[str, int]:
     return {by_id[rid]["container"]: count for rid, count in degree.items()}
 
 
+def _expected_route_counts(plan: dict[str, Any]) -> dict[str, int]:
+    """Expected OSPF route counts for a fully converged multi-area lab."""
+    routers = plan.get("routers", [])
+    by_id = {r["id"]: r for r in routers}
+    total_links = sum(1 for link in plan.get("links", [])
+                      if link.get("source") in by_id and link.get("target") in by_id)
+    return {router["container"]: total_links for router in routers}
+
+
 def wait_for_convergence(
     client, plan: dict[str, Any], timeout: float = _CONVERGE_TIMEOUT
 ) -> dict[str, Any]:
@@ -1060,6 +1120,7 @@ def wait_for_convergence(
     routers = plan.get("routers", [])
     containers = [r["container"] for r in routers]
     expected = _expected_adjacency_counts(plan)
+    expected_routes = _expected_route_counts(plan)
     started = time.time()
     deadline = started + timeout
     previous: dict[str, int] = {}
@@ -1090,7 +1151,7 @@ def wait_for_convergence(
             and len(neighbours) == len(containers)
             and all(
                 neighbours[container] >= expected.get(container, 0)
-                and routes[container] >= expected.get(container, 0)
+                and routes[container] >= expected_routes.get(container, 0)
                 for container in containers
             )
         )
@@ -1106,6 +1167,7 @@ def wait_for_convergence(
                 "routes": routes,
                 "neighbours": neighbours,
                 "expected_neighbours": expected,
+                "expected_routes": expected_routes,
             }
 
         if now >= deadline:
@@ -1116,6 +1178,7 @@ def wait_for_convergence(
                 "routes": routes,
                 "neighbours": neighbours,
                 "expected_neighbours": expected,
+                "expected_routes": expected_routes,
                 "detail": (
                     f"The routers did not finish learning the topology within "
                     f"{timeout:.0f}s. The lab is running, but its routing "
@@ -1168,6 +1231,21 @@ def _free_container_names(names: list[str], client) -> list[str]:
                 f"Container '{name}' is still running and could not be replaced. "
                 f"Stop it first ({exc})."
             ) from exc
+
+    deadline = time.time() + 15.0
+    while time.time() < deadline:
+        present: list[str] = []
+        for name in names:
+            try:
+                client.containers.get(name)
+                present.append(name)
+            except NotFound:
+                continue
+            except DockerException:
+                break
+        if not present:
+            break
+        time.sleep(0.2)
     return removed
 
 

@@ -21,7 +21,7 @@ import {
   createSwitchInterfaces,
   createPCInterfaces,
 } from './utils/presetTopologies';
-import { discoverRoute, type RouteDiscoveryResult } from './utils/networkRouting';
+import { discoverRoute } from './utils/networkRouting';
 import {
   uploadTopology,
   getAiRouteRecommendation,
@@ -29,7 +29,6 @@ import {
   getDeployState,
   previewAddresses,
   teardownDeployedLab,
-  ROUTING_METHOD_LABELS,
   type AddressClass,
   type AiRouteRecommendation,
   type DeployResult,
@@ -39,7 +38,6 @@ import {
 import {
   clearMeasuredForwarding,
   getMeasuredForwarding,
-  type MeasuredForwarding,
 } from './utils/forwardingStore';
 import { createPacket, advancePacket } from './utils/simulationEngine';
 import { LiveMetricsPanel } from './components/LiveMetricsPanel';
@@ -70,20 +68,6 @@ import { clearTopology, loadTopology, saveTopology } from './utils/topologyStore
 
 
 type PresetName = 'star' | 'mesh' | 'tree' | 'bus' | 'ring';
-
-function describeRouteBasis(
-  basis: RouteDiscoveryResult['basis'],
-  measured: MeasuredForwarding | null
-): string {
-  if (basis === 'measured') {
-    return measured?.method
-      ? `the lab-measured ${ROUTING_METHOD_LABELS[measured.method]} path`
-      : 'the path the lab measured (it matches neither candidate exactly)';
-  }
-  return measured
-    ? 'a shortest-hop preview (the measured path no longer maps onto this canvas)'
-    : 'a shortest-hop preview of the canvas, not a lab measurement';
-}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveNavTab>('home');
@@ -380,7 +364,7 @@ export default function App() {
         setAiRoutePair({ source, destination });
       } catch (e: any) {
         if (run !== aiRunRef.current) return;
-        setAiError(e.message || 'AI analysis failed');
+        setAiError(e.message || 'Route analysis failed');
         console.error('AI route error:', e);
       } finally {
         if (run === aiRunRef.current) setIsAiAnalyzing(false);
@@ -433,10 +417,7 @@ export default function App() {
     setIsConnectMode(false);
     setConnectSourceDevice(null);
     setConnectSourceInterface(null);
-    setLabMessage({
-      kind: 'ok',
-      text: 'Loaded a new topology. Build the lab from this canvas to measure it.',
-    });
+    setLabMessage({ kind: 'ok', text: 'Topology loaded.' });
   };
 
   const handleResetCanvas = () => {
@@ -450,19 +431,13 @@ export default function App() {
 
   const handleAddDevice = (type: DeviceType, atX?: number, atY?: number) => {
     let prefix = 'PC';
-    let defaultModel = 'Generic Workstation';
-    let defaultIos = 'NetOS 11.4 Workstation Edition';
     let defaultInterfaces: NetworkInterface[] = [];
 
     if (type === 'router') {
       prefix = 'R';
-      defaultModel = 'Cisco 2911 Integrated Services Router';
-      defaultIos = 'Cisco IOS 15.5(3)M4b UNIVERSALK9';
       defaultInterfaces = createRouterInterfaces(8);
     } else if (type === 'switch') {
       prefix = 'SW';
-      defaultModel = 'Cisco Catalyst 2960-24TT';
-      defaultIos = 'Cisco IOS 15.0(2)SE4 LANBASEK9';
       defaultInterfaces = createSwitchInterfaces(4);
     } else {
       defaultInterfaces = createPCInterfaces();
@@ -485,13 +460,7 @@ export default function App() {
       ipAddress: '',
       subnetMask: '',
       gateway: '',
-      macAddress: `00:1B:D4:${Math.floor(Math.random() * 89 + 10)}:${Math.floor(
-        Math.random() * 89 + 10
-      )}:${Math.floor(Math.random() * 89 + 10)}`,
       interfaces: defaultInterfaces,
-      model: defaultModel,
-      iosVersion: defaultIos,
-      uptime: '1 day, 0 hours',
       cliConfig: {
         hostname: id,
         history: ['enable'],
@@ -513,7 +482,6 @@ export default function App() {
         ipAddress: 'unassigned',
         subnetMask: '',
         status: 'up',
-        macAddress: `00:1B:D4:AA:BB:0${idx}`,
         connectedTo: null,
       };
     } else if (device.type === 'switch') {
@@ -524,7 +492,6 @@ export default function App() {
         ipAddress: 'unassigned',
         subnetMask: '',
         status: 'up',
-        macAddress: `00:1E:F7:AA:BB:0${idx}`,
         connectedTo: null,
       };
     } else {
@@ -771,20 +738,9 @@ export default function App() {
     try {
       const result = await deployLab(buildDeployPayload());
       adoptPlan(result, cables);
-      const convergence = result.convergence;
-      const convergenceNote = !convergence
-        ? ''
-        : convergence.converged
-          ? ` OSPF finished converging after ${convergence.waited_seconds.toFixed(0)}s, so the lab is ready to measure.`
-          : ` The lab is running, but OSPF had not finished converging after ${convergence.waited_seconds.toFixed(0)}s${
-              convergence.detail ? ` (${convergence.detail})` : ''
-            }.`;
       setLabMessage({
-        kind: convergence && !convergence.converged ? 'bad' : 'ok',
-        text:
-          `Lab built from this canvas: ${result.routers.length} routers, ${result.links.length} links, areas ${result.areas.join(', ')}. Every address, cost and area was read back from the routers before this returned.` +
-          convergenceNote +
-          (result.notes?.length ? ` ${result.notes.join(' ')}` : ''),
+        kind: 'ok',
+        text: `Lab running: ${result.routers.length} routers, ${result.links.length} links.`,
       });
       setDeployState({
         source: 'designer',
@@ -834,15 +790,6 @@ export default function App() {
       cancelled = true;
     };
   }, []);
-
-  const labMatchesCanvas = useMemo(() => {
-    if (!deployState) return true;
-    if (!deployState.plan) return true;
-    const planned = new Set(deployState.plan.routers.map((r) => r.id.toUpperCase()));
-    const onCanvas = devices.filter((d) => d.type === 'router').map((d) => d.id.toUpperCase());
-    if (planned.size !== onCanvas.length) return false;
-    return onCanvas.every((id) => planned.has(id));
-  }, [deployState, devices]);
 
   const deployedRouter = useCallback(
     (deviceId: string) => {
@@ -1113,7 +1060,6 @@ export default function App() {
 
     const measured = getMeasuredForwarding(sourceId, targetId);
     const route = discoverRoute(sourceId, targetId, devices, cables, measured?.path);
-    const basisNote = describeRouteBasis(route.basis, measured);
 
     if (!route.success && route.hops.length === 0) {
       setSimulationState({
@@ -1145,7 +1091,7 @@ export default function App() {
       currentHopIndex: 0,
       hopProgress: 0,
       status: 'routing',
-      message: `Routing path discovered: ${route.devicesPath.join(' → ')} (${route.hops.length} hops — ${basisNote})`,
+      message: `Routing path discovered: ${route.devicesPath.join(' → ')} (${route.hops.length} hops)`,
       logs: [
         {
           id: `log-${Date.now()}`,
@@ -1156,7 +1102,7 @@ export default function App() {
         {
           id: `log-${Date.now() + 1}`,
           timestamp: new Date().toLocaleTimeString(),
-          message: `Route resolved (${basisNote}): ${route.devicesPath.join(' → ')}`,
+          message: `Route resolved: ${route.devicesPath.join(' → ')}`,
           type: 'info',
         },
       ],
@@ -1194,7 +1140,7 @@ export default function App() {
               {
                 id: `log-hop-${currentHop}-${Date.now()}`,
                 timestamp: new Date().toLocaleTimeString(),
-                message: `Hop ${currentHop + 1} reached ${hop.toDeviceId} via ${hop.toPort} (canvas animation)`,
+                message: `Hop ${currentHop + 1} reached ${hop.toDeviceId} via ${hop.toPort}`,
                 type: 'info',
                 hop: currentHop,
               },
@@ -1225,7 +1171,7 @@ export default function App() {
             setSimulationState((prev) => ({
               ...prev,
               status: 'waiting',
-              message: `Queuing at ${hop.toDeviceId}... (${speedMs}ms pause)`,
+              message: `Queuing at ${hop.toDeviceId}...`,
             }));
 
             animTimeoutRef.current = setTimeout(() => {
@@ -1236,13 +1182,13 @@ export default function App() {
               ...prev,
               status: 'success',
               hopProgress: 1,
-              message: `Packet drawn to ${targetId} (flash green)`,
+              message: `Packet delivered to ${targetId}`,
               logs: [
                 ...prev.logs,
                 {
                   id: `log-delivered-${Date.now()}`,
                   timestamp: new Date().toLocaleTimeString(),
-                  message: `Packet drawn across ${totalHops} hop(s) to ${targetId} following ${basisNote}. This is the canvas animation only — no ping was sent, so latency and loss are not measured here. Use Live Metrics or Analytics to measure them on the lab.`,
+                  message: `Packet delivered across ${totalHops} hop(s) to ${targetId}.`,
                   type: 'success',
                 },
               ],
@@ -1377,7 +1323,6 @@ export default function App() {
               routerCount={devices.filter((d) => d.type === 'router').length}
               linkCount={cables.length}
               deployState={deployState}
-              matchesCanvas={labMatchesCanvas}
               isBusy={isDeploying}
               isPlanning={isPlanning}
               message={labMessage}
@@ -1531,7 +1476,7 @@ export default function App() {
                     </div>
                     <div className="flex-1">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-ok">AI Recommended Route</span>
+                        <span className="text-xs font-bold text-ok">Recommended Route</span>
                         {aiRoutePair && (
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-raised text-ink-soft border border-line font-mono">
                             {aiRoutePair.source} → {aiRoutePair.destination}
@@ -1557,25 +1502,13 @@ export default function App() {
                           <span>Throughput: {aiRouteResult.metrics.throughput} Mbps</span>
                         )}
                       </div>
-                      <div className="text-[10px] text-ink-faint font-mono mt-1">
-                        {aiRouteResult.measurement_note || aiRouteResult.measurement_basis}
-                      </div>
-                      {measuredForPair && (
-                        <div className="text-[10px] font-mono mt-1 text-ai">
-                          Animation follows {describeRouteBasis('measured', measuredForPair)}:{' '}
-                          {measuredForPair.path.join(' → ')}
-                          {aiRouteResult.best_route.join('→') !== measuredForPair.path.join('→')
-                            ? ' — this recommendation differs, so the green highlight marks the measured path.'
-                            : ''}
-                        </div>
-                      )}
                     </div>
                     <button
                       onClick={() => {
                         setAiRouteResult(null);
                         setAiRoutePair(null);
                       }}
-                      aria-label="Dismiss the AI route analysis"
+                      aria-label="Dismiss the route analysis"
                       className="p-1 rounded-lg text-ink-faint hover:text-ink-soft hover:bg-panel transition-colors cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -1588,7 +1521,7 @@ export default function App() {
                 <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 bg-base/95 border border-accent/50 rounded-xl shadow-2xl px-4 py-2.5 max-w-lg">
                   <div className="flex items-center gap-2 text-xs text-ink-soft font-mono">
                     <Brain className="w-3.5 h-3.5 text-accent animate-pulse" />
-                    <span>Computing AI route…</span>
+                    <span>Computing route…</span>
                   </div>
                 </div>
               )}
@@ -1600,12 +1533,12 @@ export default function App() {
                       <XCircle className="w-4 h-4 text-bad" />
                     </div>
                     <div className="flex-1">
-                      <span className="text-xs font-bold text-bad">AI Analysis Failed</span>
+                      <span className="text-xs font-bold text-bad">Route Analysis Failed</span>
                       <div className="text-xs text-ink-soft mt-0.5">{aiError}</div>
                     </div>
                     <button
                       onClick={() => setAiError(null)}
-                      aria-label="Dismiss the AI analysis error"
+                      aria-label="Dismiss the route analysis error"
                       className="p-1 rounded-lg text-ink-faint hover:text-ink-soft hover:bg-panel transition-colors cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />

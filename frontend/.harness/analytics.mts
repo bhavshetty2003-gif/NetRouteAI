@@ -1,31 +1,6 @@
 /**
- * The analytics page must report on the canvas, and refuse to report on a
- * different network.
- *
- * The bug this covers: deploying a newly drawn topology failed, so the lab
- * from the *previous* topology stayed running, and the page said
- *
- *     "The running lab is not this topology"
- *     "deployed but no longer drawn: R11, R12"
- *
- * which was true -- and useless. The page was describing a lab the user had
- * already replaced on the canvas, and it kept saying so because nothing had
- * been deployed since.
- *
- * So this drives the real component against the real backend and asserts
- * both directions:
- *
- *   1. Deploy the canvas -> the page does NOT block, and it offers the
- *      canvas's routers as source and destination.
- *   2. Deploy a DIFFERENT topology -> the page DOES block, and it names the
- *      concrete difference.
- *
- * Direction 2 is the control. A gate that never blocks passes direction 1
- * just as well, and a page that blocks on everything fails direction 1 --
- * so only asserting one of them proves half the behaviour.
- *
- * Nothing is stubbed: the deploys, the plan and the lab status all come from
- * the backend on :8000, and the Docker/FRR lab they build is real.
+ * Drives the real analytics page against the real backend and lab:
+ * a matching deployment is reported, and a different topology is refused.
  */
 import { JSDOM } from 'jsdom';
 
@@ -59,14 +34,7 @@ g.requestAnimationFrame = (cb: FrameRequestCallback) => setTimeout(() => cb(Date
 g.cancelAnimationFrame = (id: any) => clearTimeout(id);
 g.IS_REACT_ACT_ENVIRONMENT = true;
 
-// Capture the real fetch BEFORE replacing it, or the shim recurses into
-// itself. Only the pathname is logged: a malformed URL from the harness must
-// not be mistaken for a product bug.
-//
-// The request body and the body of a failed response are logged too. A
-// harness that only prints the status code cannot tell "the page asked for
-// the wrong thing" from "the backend said no", and those two are the
-// difference between a product bug and a harness bug.
+// Log requests against the real backend, including failed response bodies.
 const realFetch = globalThis.fetch;
 g.fetch = async (input: any, init?: any) => {
   const url = typeof input === 'string' ? input : String(input?.url ?? input);
@@ -132,12 +100,8 @@ function toCanvas(shape: typeof CANVAS_A) {
     ipAddress: '',
     subnetMask: '',
     gateway: '',
-    macAddress: '',
     interfaces: [],
     ospfArea: r.area,
-    model: 'cisco',
-    iosVersion: '15.2',
-    uptime: '',
     cliConfig: { hostname: r.id, history: [] },
     status: 'running' as const,
   }));
@@ -192,14 +156,7 @@ async function teardown() {
   await realFetch(`${BASE}/api/lab/deploy/teardown`, { method: 'POST' });
 }
 
-/* ------------------------------------------------------------------ *
- * Mount the analytics page on a canvas.
- *
- * A *fresh* root every time: the page fetches the deployed plan in an effect
- * that runs once on mount, so re-rendering it with new props would keep the
- * plan from the previous mount and the gate would be tested against stale
- * state. That is a harness trap, not a product behaviour.
- * ------------------------------------------------------------------ */
+/** Mount the analytics page on a canvas with fresh state each time. */
 async function show(shape: typeof CANVAS_A) {
   const canvas = toCanvas(shape);
   const host = dom.window.document.createElement('div');
@@ -241,6 +198,21 @@ check(
   'it offers the canvas\'s routers as endpoints',
   text.includes('R1') && text.includes('R10'),
   '',
+);
+
+const datasetResponse = await realFetch(`${BASE}/api/dataset`);
+const dataset = await datasetResponse.json();
+const rfAccuracy = dataset.rf_evaluation?.accuracy_percent;
+const dqnAccuracy = dataset.dqn_evaluation?.accuracy_percent;
+check(
+  'the RF and DQN cards show their own held-out scores',
+  typeof rfAccuracy === 'number'
+    && typeof dqnAccuracy === 'number'
+    && text.includes('Random Forest')
+    && text.includes('DQN Q-network')
+    && text.includes(`${rfAccuracy.toFixed(2)}%`)
+    && text.includes(`${dqnAccuracy.toFixed(2)}%`),
+  `RF ${rfAccuracy ?? 'missing'} vs DQN ${dqnAccuracy ?? 'missing'}`,
 );
 
 console.log('\n=== The control: a DIFFERENT topology blocks the page ===');

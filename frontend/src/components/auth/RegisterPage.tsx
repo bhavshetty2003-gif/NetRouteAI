@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Mail, Lock, Phone, Cake, User, ShieldCheck } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Mail, Lock, Phone, Cake, User } from 'lucide-react';
 import { AuthAlert, AuthDivider, AuthField, AuthShell, AuthSubmit } from './AuthUi';
 import { GoogleSignInButton } from '../GoogleSignInButton';
 import {
@@ -134,16 +134,8 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
   const handleGoogleError = useCallback((message: string) => setError(message), []);
 
-  const subtitle = useMemo(
-    () =>
-      isGoogleFlow
-        ? 'Finish setting up your account. Google gave us your name and email; we still need an age and mobile number.'
-        : 'Create an account to open the designer. There is no demo or guest access.',
-    [isGoogleFlow],
-  );
-
   return (
-    <AuthShell title="Create your NetRouteAI account" subtitle={subtitle} onClose={onClose}>
+    <AuthShell title="Create your NetRouteAI account" onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
         {error && <AuthAlert message={error} />}
 
@@ -205,7 +197,6 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
           autoComplete="email"
           readOnly={isGoogleFlow}
           error={errors.email}
-          hint={isGoogleFlow ? 'Provided by your Google account.' : 'This is your sign-in handle and cannot be changed later.'}
           icon={<Mail className="w-3.5 h-3.5 text-accent" />}
         />
 
@@ -278,11 +269,6 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
           Already registered? Sign in
         </button>
       </div>
-
-      <p className="text-[10px] text-ink-muted text-center leading-relaxed flex items-start gap-1.5 justify-center">
-        <ShieldCheck className="w-3 h-3 mt-0.5 shrink-0" />
-        Your password is stored as a bcrypt hash and is never saved or shown in readable form.
-      </p>
     </AuthShell>
   );
 };

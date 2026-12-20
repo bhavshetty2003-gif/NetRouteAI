@@ -220,7 +220,6 @@ export const ProfileMenu: React.FC<ProfileMenuProps> = ({ user, onUpdated, onSig
                 value={user.email}
                 onChange={() => undefined}
                 readOnly
-                hint="Fixed at registration."
                 icon={<Mail className="w-3.5 h-3.5 text-ink-muted" />}
               />
 

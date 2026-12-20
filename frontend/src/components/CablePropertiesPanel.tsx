@@ -49,7 +49,7 @@ export const CablePropertiesPanel: React.FC<CablePropertiesPanelProps> = ({
             <p><span className="text-ink-faint">{cable.toDeviceId}</span> {targetIp || '-'}</p>
           </div>
         ) : (
-          <p className="text-xs text-ink-faint">No address yet.</p>
+          <p className="text-xs text-ink-faint">—</p>
         )}
       </div>
 
@@ -81,7 +81,7 @@ export const CablePropertiesPanel: React.FC<CablePropertiesPanelProps> = ({
               type="button"
               onClick={() => onUpdateCable({ ...cable, ospfArea: undefined })}
               className="shrink-0 rounded border border-line px-2 py-2 text-ink-faint hover:text-ink-soft"
-              title="Use each router's own area again"
+              title="Clear area"
             >
               <X className="w-3.5 h-3.5" />
             </button>

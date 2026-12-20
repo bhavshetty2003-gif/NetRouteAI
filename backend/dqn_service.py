@@ -14,9 +14,15 @@ from database import get_training_data
 _LABEL_TO_REWARD = {"Low": 1.0, "Medium": 0.5, "High": 0.0}
 _REWARD_TO_LABEL = [(0.75, "Low"), (0.35, "Medium"), (-1.0, "High")]
 
-_cache: dict[str, Any] = {"at": 0.0, "model": None, "basis": "no training data"}
-_eval_cache: dict[str, Any] = {"at": 0.0, "rows": -1, "value": None}
+_cache: dict[str, dict[str, Any]] = {}
+_eval_cache: dict[str, dict[str, Any]] = {}
 _TTL = 60.0
+
+
+def reset_training_caches() -> None:
+    """Clear model and evaluation caches."""
+    _cache.clear()
+    _eval_cache.clear()
 
 
 def _reward_for_label(label: str) -> float:
@@ -30,16 +36,35 @@ def _label_for_reward(value: float) -> str:
     return "High"
 
 
-def _fit() -> tuple[MLPRegressor | None, str]:
-    now = time.monotonic()
-    if _cache["model"] is not None and now - _cache["at"] < _TTL:
-        return _cache["model"], _cache["basis"]
+def _cache_key(topology_signature: str | None) -> str:
+    return topology_signature or "all"
 
-    X, y = get_training_data()
-    basis = "measured rows collected from the lab"
+
+def _fit(
+    topology_signature: str | None = None,
+) -> tuple[MLPRegressor | None, str]:
+    now = time.monotonic()
+    key = _cache_key(topology_signature)
+    cached = _cache.setdefault(
+        key, {"at": 0.0, "model": None, "basis": "no training data"}
+    )
+    if cached["model"] is not None and now - cached["at"] < _TTL:
+        return cached["model"], cached["basis"]
+
+    X, y = get_training_data(topology_signature)
+    basis = (
+        "measured rows collected from this topology"
+        if topology_signature
+        else "measured rows collected from the lab"
+    )
     if not X:
-        _cache.update(at=now, model=None, basis="no training data")
-        return None, "no training data"
+        basis = (
+            "no measured rows for this topology"
+            if topology_signature
+            else "no training data"
+        )
+        cached.update(at=now, model=None, basis=basis)
+        return None, basis
 
     rewards = [_reward_for_label(label) for label in y]
     model = make_pipeline(StandardScaler(), MLPRegressor(
@@ -54,13 +79,15 @@ def _fit() -> tuple[MLPRegressor | None, str]:
         validation_fraction=0.15,
     ))
     model.fit(X, rewards)
-    _cache.update(at=now, model=model, basis=basis)
+    cached.update(at=now, model=model, basis=basis)
     return model, basis
 
 
-def score_path(features: list[float]) -> tuple[float, str]:
+def score_path(
+    features: list[float], topology_signature: str | None = None
+) -> tuple[float, str]:
     """Score path."""
-    model, basis = _fit()
+    model, basis = _fit(topology_signature)
     if model is None:
         congestion = float(features[5]) if len(features) > 5 else 0.5
         return 1.0 - congestion, basis
@@ -69,15 +96,19 @@ def score_path(features: list[float]) -> tuple[float, str]:
     return q, basis
 
 
-def evaluate_dqn() -> dict:
+def evaluate_dqn(topology_signature: str | None = None) -> dict:
     """Evaluate dqn."""
     from sklearn.metrics import accuracy_score, confusion_matrix
     from sklearn.model_selection import train_test_split
 
-    X, y = get_training_data()
+    X, y = get_training_data(topology_signature)
     now = time.monotonic()
-    if _eval_cache["value"] is not None and _eval_cache["rows"] == len(y) and now - _eval_cache["at"] < _TTL:
-        return _eval_cache["value"]
+    key = _cache_key(topology_signature)
+    cached = _eval_cache.setdefault(
+        key, {"at": 0.0, "rows": -1, "value": None}
+    )
+    if cached["value"] is not None and cached["rows"] == len(y) and now - cached["at"] < _TTL:
+        return cached["value"]
 
     labels = ["Low", "Medium", "High"]
     if len(y) < 10 or len(set(y)) < 2:
@@ -87,7 +118,7 @@ def evaluate_dqn() -> dict:
             "measured_rows": len(y),
             "classes_present": sorted(set(y)),
         }
-        _eval_cache.update(at=now, rows=len(y), value=value)
+        cached.update(at=now, rows=len(y), value=value)
         return value
 
     stratify = y if min(y.count(label) for label in set(y)) >= 2 else None
@@ -108,7 +139,7 @@ def evaluate_dqn() -> dict:
             "measured_rows": len(y),
             "classes_present": sorted(set(y)),
         }
-        _eval_cache.update(at=now, rows=len(y), value=value)
+        cached.update(at=now, rows=len(y), value=value)
         return value
 
     model = make_pipeline(StandardScaler(), MLPRegressor(
@@ -157,7 +188,7 @@ def evaluate_dqn() -> dict:
         "measured_rows": len(y),
         "split": "stratified 70/30" if stratify is not None else "random 70/30 (class too small for stratify)",
         "classes_present": sorted(set(y)),
-        "notes": "Evaluated on held-out measured rows only.",
+        "notes": "Evaluated on held-out measured rows from all collected topologies.",
     }
-    _eval_cache.update(at=now, rows=len(y), value=value)
+    cached.update(at=now, rows=len(y), value=value)
     return value

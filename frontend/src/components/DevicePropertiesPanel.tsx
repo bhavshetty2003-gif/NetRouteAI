@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { NetworkDevice } from '../types/network';
+import { deviceTypeLabel, NetworkDevice } from '../types/network';
 import {
   Terminal,
   Activity,
@@ -11,7 +11,6 @@ import {
   Info,
   AlertTriangle,
   RotateCcw,
-  ShieldCheck,
 } from 'lucide-react';
 import { DeviceIcon } from './DeviceIcons';
 import {
@@ -76,9 +75,6 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
           <Server className="w-8 h-8 text-accent" />
         </div>
         <h3 className="text-sm font-semibold text-ink-soft mb-1">No Device Selected</h3>
-        <p className="text-xs text-ink-muted max-w-[200px] leading-relaxed">
-          Click any router, switch, or workstation on the canvas to configure interfaces, routing, or launch the Cisco CLI.
-        </p>
       </div>
     );
   }
@@ -195,7 +191,9 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
                   {device.type}
                 </span>
               </div>
-              <div className="text-[11px] text-ink-muted font-mono mt-0.5">{device.model}</div>
+              <div className="text-[11px] text-ink-muted font-mono mt-0.5">
+                {deviceTypeLabel(device.type)}
+              </div>
             </div>
           </div>
           <button
@@ -442,12 +440,6 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
               )}
             </div>
 
-            <div>
-              <label className="block text-[11px] text-ink-soft font-medium mb-1">MAC Address (Hardware)</label>
-              <div className="w-full px-3 py-1.5 rounded-lg bg-panel/60 border border-line text-ink-soft font-mono text-xs">
-                {device.macAddress}
-              </div>
-            </div>
           </div>
         </div>
 
@@ -524,10 +516,6 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
             </div>
           )}
 
-          <p className="text-[10px] text-ink-muted font-mono leading-relaxed">
-            A port carries the address the backend allocated for its own link. A link
-            that is not part of the lab has no address to show.
-          </p>
         </div>
 
         <div className="p-3 rounded-xl bg-panel/50 border border-line space-y-2 text-xs">
@@ -537,23 +525,8 @@ export const DevicePropertiesPanel: React.FC<DevicePropertiesPanelProps> = ({
           </div>
 
           <div className="flex items-center justify-between text-[11px] text-ink-soft font-mono">
-            <span>Operating System:</span>
-            <span className="text-ink text-right truncate max-w-[140px]">{device.iosVersion.split(' ')[0]}</span>
-          </div>
-          <div className="flex items-center justify-between text-[11px] text-ink-soft font-mono">
             <span>Active Cable Links:</span>
             <span className="text-accent font-bold">{activeLinksCount} active</span>
-          </div>
-          <div className="flex items-center justify-between text-[11px] text-ink-soft font-mono">
-            <span>System Uptime:</span>
-            <span className="text-ink">{device.uptime}</span>
-          </div>
-          <div className="flex items-center justify-between text-[11px] text-ink-soft font-mono">
-            <span>Security Engine:</span>
-            <span className="text-ok flex items-center gap-1">
-              <ShieldCheck className="w-3 h-3" />
-              Active
-            </span>
           </div>
         </div>
       </div>

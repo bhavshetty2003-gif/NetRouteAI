@@ -81,7 +81,7 @@ export async function getAiRouteRecommendation(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ topology_id: topologyId, source, destination }),
   });
-  if (!response.ok) throw new Error(await describeFailure(response, "AI recommendation"));
+  if (!response.ok) throw new Error(await describeFailure(response, "route recommendation"));
   return response.json();
 }
 
@@ -257,10 +257,10 @@ export interface LiveAnalytics {
   ai_ranking: Array<{
     path: string[];
     quality: number;
-    estimated_latency_ms: number;
-    estimated_bandwidth_mbps: number;
-    estimated_packet_loss_percent: number;
-    total_cost: number;
+    estimated_latency_ms: number | null;
+    estimated_bandwidth_mbps: number | null;
+    estimated_packet_loss_percent: number | null;
+    total_cost: number | null;
     hop_count: number;
     measured: false;
   }>;
@@ -268,6 +268,7 @@ export interface LiveAnalytics {
   dqn_ranking?: Array<Record<string, unknown>>;
   model: string;
   training_basis: string;
+  topology_signature?: string;
   confidence: number;
   comparison: { rows: ComparisonRow[] };
   convergence_link?: { container: string; interface: string } | null;
@@ -410,8 +411,8 @@ export type RoutingMethod = "ospf" | "ai" | "dqn";
 
 export const ROUTING_METHOD_LABELS: Record<RoutingMethod, string> = {
   ospf: "OSPF",
-  ai: "AI (Random Forest)",
-  dqn: "AI (DQN)",
+  ai: "Predicted (Random Forest)",
+  dqn: "Predicted (DQN)",
 };
 
 export async function getLiveAnalytics(
@@ -505,6 +506,8 @@ export interface DatasetStats {
   ready_for_training: boolean;
   ready_reason: string;
   min_training_rows: number;
+  topologies?: number;
+  unscoped_measured?: number;
   rf_evaluation?: ModelEvaluation;
   dqn_evaluation?: ModelEvaluation;
 }
@@ -571,7 +574,8 @@ export interface BandwidthResult {
   throughput_max_mbps?: number;
   throughput_samples_mbps?: number[];
   spread_percent?: number;
-  utilization_percent: number;
+  utilization_percent: number | null;
+  utilization_basis?: string;
   measured_interface?: string | null;
   per_interface?: Record<string, { rx_bytes: number; tx_bytes: number }>;
   source?: string;

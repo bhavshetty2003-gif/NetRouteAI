@@ -17,6 +17,7 @@ from metrics_collector import (
     probe_interfaces,
 )
 from ospf_ai_service import _in_subnet, _interface_costs, real_ospf_path
+from topology_identity import lab_signature
 
 PROFILES: list[dict[str, Any]] = [
     {"name": "clean", "impair": {}},
@@ -153,6 +154,7 @@ def collect(
     ][:max_pairs]
 
     costs = _interface_costs(client, lab)
+    signature = lab_signature(lab)
 
     def neighbours(source: str) -> list[str]:
         out = []
@@ -233,6 +235,7 @@ def collect(
                     "total_cost": cost,
                     "congestion_level": congestion,
                     "topology_id": f"{source}-{destination}",
+                    "topology_signature": signature,
                 },
                 profile=profile["name"],
             )

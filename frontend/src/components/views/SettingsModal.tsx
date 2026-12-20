@@ -46,9 +46,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="p-3 rounded-xl bg-panel border border-line flex items-center justify-between">
               <div>
                 <div className="font-medium text-ink">Reset LocalStorage Topology</div>
-                <div className="text-[11px] text-ink-muted">
-                  Erases this account's saved canvas from the browser
-                </div>
               </div>
               <button
                 onClick={() => {

@@ -84,7 +84,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   return (
     <AuthShell
       title="Sign in to NetRouteAI"
-      subtitle="Use the email and password you registered with."
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
@@ -150,10 +149,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           Create a new account
         </button>
       </div>
-
-      <p className="text-[10px] text-ink-muted text-center leading-relaxed">
-        Only registered accounts can open the designer. There is no guest or demo access.
-      </p>
     </AuthShell>
   );
 };

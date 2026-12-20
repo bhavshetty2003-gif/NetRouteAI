@@ -23,6 +23,7 @@ from metrics_collector import (
     probe_traceroute,
 )
 from route_steer import steer_plan
+from topology_identity import lab_signature
 
 
 def lab_graph(lab: dict[str, Any]) -> nx.Graph:
@@ -34,6 +35,7 @@ def lab_graph(lab: dict[str, Any]) -> nx.Graph:
     client = _client()
     costs = _interface_costs(client, lab)
     conditions = _link_conditions(lab)
+    probes = _link_probes(lab, client, conditions)
 
     for link in lab["links"]:
         if link["kind"] != "transit":
@@ -46,8 +48,10 @@ def lab_graph(lab: dict[str, Any]) -> nx.Graph:
         G.add_edge(
             a,
             b,
-            cost=cost if cost is not None else 10,
-            **_link_shaped(lab, a, b, subnet, conditions),
+            cost=cost,
+            **_link_shaped(
+                lab, a, b, subnet, conditions, probes.get(frozenset((a, b))), client=client
+            ),
             kind="transit",
         )
 
@@ -68,8 +72,8 @@ def lab_graph(lab: dict[str, Any]) -> nx.Graph:
             G.add_edge(
                 gateway,
                 member,
-                cost=10,
-                **_link_shaped(lab, gateway, member, subnet, conditions),
+                cost=_ospf_cost(costs, lab, member, subnet),
+                **_link_shaped(lab, gateway, member, subnet, conditions, client=client),
                 kind="lan",
             )
     return G
@@ -143,16 +147,18 @@ def _ospf_cost(
 
 _LINK_CONDITIONS_TTL = 5.0
 _link_conditions_cache: dict[str, Any] = {"key": None, "at": 0.0, "value": {}}
+_link_probe_cache: dict[str, Any] = {"key": None, "at": 0.0, "value": {}}
 
 
 def invalidate_link_conditions() -> None:
-    """Invalidate link conditions."""
+    """Invalidate link conditions and link probes."""
     _link_conditions_cache["at"] = 0.0
+    _link_probe_cache["at"] = 0.0
 
 
 def _link_conditions(lab: dict[str, Any]) -> dict[str, dict[str, dict[str, Any]]]:
     """Link conditions."""
-    key = tuple(sorted(d["id"] for d in lab["devices"]))
+    key = lab_signature(lab)
     now = time.monotonic()
     cached = _link_conditions_cache
     if cached["key"] == key and now - cached["at"] < _LINK_CONDITIONS_TTL:
@@ -253,34 +259,115 @@ def _link_ends_up(
     return True
 
 
+def _link_probes(
+    lab: dict[str, Any],
+    client: Any,
+    conditions: dict[str, Any],
+) -> dict[frozenset[str], dict[str, float]]:
+    """Measure RTT and loss on each transit link, cached per topology."""
+    key = lab_signature(lab)
+    now = time.monotonic()
+    cached = _link_probe_cache
+    if cached["key"] == key and now - cached["at"] < _LINK_CONDITIONS_TTL:
+        return cached["value"]
+
+    probes: dict[frozenset[str], dict[str, float]] = {}
+    if client is not None:
+        for link in lab["links"]:
+            if link["kind"] != "transit":
+                continue
+            a, b = link["source"], link["target"]
+            subnet = link.get("subnet")
+            if not _link_ends_up(lab, a, b, subnet, conditions):
+                continue
+            targets = _link_endpoint_addresses(lab, a, b)
+            source = lab["container_map"].get(a)
+            if not targets or not source:
+                continue
+            try:
+                ping = probe_ping(client, source, targets[0], count=5, interval=0.05)
+            except LabUnavailable:
+                continue
+            entry: dict[str, float] = {}
+            if ping.get("rtt_avg_ms") is not None:
+                entry["latency_ms"] = max(0.01, float(ping["rtt_avg_ms"]))
+            if ping.get("loss_percent") is not None:
+                entry["loss_probability"] = round(float(ping["loss_percent"]) / 100.0, 6)
+            if entry:
+                probes[frozenset((a, b))] = entry
+
+    cached.update(key=key, at=now, value=probes)
+    return probes
+
+
 def _link_shaped(
     lab: dict[str, Any],
     a: str,
     b: str,
     subnet: str | None,
     conditions: dict[str, Any],
-) -> dict[str, float]:
-    """Link shaped."""
-    delay = 0.0
+    probe: dict[str, float] | None = None,
+    client: Any = None,
+) -> dict[str, float | None]:
+    """Link metrics from live probes, configured impairments and kernel speed.
+
+    A value that cannot be observed stays None. A configured tc delay/rate is
+    not a measured RTT or a measured link speed, so it is never substituted
+    for one.
+    """
     loss_percent = 0.0
+    has_configured_loss = False
     rate: float | None = None
+
     for side in (a, b):
         iface = _link_iface(lab, side, subnet)
         entry = conditions.get(side, {}).get(iface) if iface else None
         if not entry:
             continue
-        delay += float(entry["delay_ms"])
-        loss_percent = 100.0 * (
-            1.0 - (1.0 - loss_percent / 100.0) * (1.0 - float(entry["loss_percent"]) / 100.0)
-        )
+        configured_loss = float(entry["loss_percent"])
+        if configured_loss > 0:
+            has_configured_loss = True
+            loss_percent = 100.0 * (
+                1.0
+                - (1.0 - loss_percent / 100.0)
+                * (1.0 - configured_loss / 100.0)
+            )
         if entry["rate_mbps"] is not None:
             side_rate = float(entry["rate_mbps"])
             rate = side_rate if rate is None else min(rate, side_rate)
 
+    latency: float | None = (
+        float(probe["latency_ms"])
+        if probe and probe.get("latency_ms") is not None
+        else None
+    )
+
+    loss_probability: float | None
+    if probe and probe.get("loss_probability") is not None:
+        loss_probability = float(probe["loss_probability"])
+    elif has_configured_loss:
+        loss_probability = round(loss_percent / 100.0, 6)
+    else:
+        loss_probability = None
+
+    bandwidth = rate
+    if bandwidth is None and client is not None:
+        speeds: list[float] = []
+        for side in (a, b):
+            iface = _link_iface(lab, side, subnet)
+            container = lab.get("container_map", {}).get(side)
+            speed = link_speed_mbps(
+                client, lab, {"container": container, "interface": iface}
+            )
+            if speed is not None:
+                speeds.append(speed)
+        if speeds:
+            bandwidth = min(speeds)
+
     return {
-        "bandwidth": 1000.0 if rate is None else rate,
-        "latency": 0.2 + delay,
-        "loss_probability": round(loss_percent / 100.0, 6),
+        "bandwidth": bandwidth,
+        "latency": None if latency is None else round(latency, 4),
+        "loss_probability": loss_probability,
     }
 
 
@@ -634,14 +721,15 @@ def compare_ospf_vs_ai(
 
     ospf_measurements = _measure_path_hops(ospf, lab)
 
-    ranked = rank_paths(G, source, destination)
+    signature = lab_signature(lab)
+    ranked = rank_paths(G, source, destination, signature)
     if "error" in ranked:
         raise LabUnavailable(ranked["error"])
     ai = ranked["best"]["path"]
     ai_measurements = _measure_path_hops(ai, lab)
 
     from ai_route_service import rank_paths_dqn
-    dqn_ranked = rank_paths_dqn(G, source, destination)
+    dqn_ranked = rank_paths_dqn(G, source, destination, signature)
     dqn = dqn_ranked["best"]["path"] if "error" not in dqn_ranked else []
     dqn_measurements = _measure_path_hops(dqn, lab) if dqn else {
         "segments": [], "total_latency_ms": None, "latency_margin_ms": None,
@@ -706,8 +794,10 @@ def compare_ospf_vs_ai(
             "diagnosis": _diagnose(end_to_end),
         },
         "ai_ranking_basis": (
-            "Modelled from the live graph (link speed and cost only). Only the "
-            "selected path is measured; the rows below are candidate estimates."
+            "Candidate paths are scored from live per-link ping RTT and loss, "
+            "configured tc impairments, kernel-reported interface speed and OSPF "
+            "costs. Only the selected path is measured end to end. A value shown "
+            "as — was not observable for that candidate and was not invented."
         ),
         "ai_ranking": [
             {
@@ -725,6 +815,7 @@ def compare_ospf_vs_ai(
         "model": ranked["model"],
         "confidence": ranked["confidence"],
         "training_basis": ranked["training_basis"],
+        "topology_signature": signature,
     }
 
     result["dqn_ranking"] = [
@@ -897,8 +988,8 @@ def _path_cost(G, path: list[str]) -> float:
     """Path cost."""
     total = 0.0
     for a, b in zip(path, path[1:]):
-        if G.has_edge(a, b):
-            total += float(G[a][b].get("cost", 0))
+        if G.has_edge(a, b) and G[a][b].get("cost") is not None:
+            total += float(G[a][b]["cost"])
     return total
 
 
@@ -962,14 +1053,15 @@ def _forwarding_method(
 def path_for_method(lab: dict[str, Any], method: str, source: str, destination: str) -> list[str]:
     """Path for method."""
     G = lab_graph(lab)
+    signature = lab_signature(lab)
     if method == "ai":
-        ranked = rank_paths(G, source, destination)
+        ranked = rank_paths(G, source, destination, signature)
         if "error" in ranked:
             raise LabUnavailable(ranked["error"])
         return ranked["best"]["path"]
     if method == "dqn":
         from ai_route_service import rank_paths_dqn
-        ranked = rank_paths_dqn(G, source, destination)
+        ranked = rank_paths_dqn(G, source, destination, signature)
         if "error" in ranked:
             raise LabUnavailable(ranked["error"])
         return ranked["best"]["path"]
@@ -1058,8 +1150,8 @@ def _diagnose(end_to_end: dict[str, Any]) -> str | None:
         return (
             f"{end_to_end['source']} reaches its first hop "
             f"({end_to_end['source_container']} -> gateway) but the path stops there. "
-            "The gateway router has no OSPF route onward; in this lab the area-2 "
-            "ABRs are in a stub area and carry a stale default route."
+            "ICMP probes show no further answering hop; the cause was not measured "
+            "and is not inferred here."
         )
     return (
         f"Path breaks after {len(answered)} hop(s); the remaining hops did not "
@@ -1096,13 +1188,15 @@ def _model_metrics(
 ) -> dict[str, Any]:
     """Model metrics."""
     measurements = measurements or {}
-    cost = 0.0
+    known_costs: list[float] = []
     modelled = 0
 
     for a, b in zip(path, path[1:]):
         if not G.has_edge(a, b):
             continue
-        cost += G[a][b].get("cost", 1)
+        edge_cost = G[a][b].get("cost")
+        if edge_cost is not None:
+            known_costs.append(float(edge_cost))
         modelled += 1
 
     hops = _path_ifaces(path, lab) if lab else []
@@ -1127,7 +1221,7 @@ def _model_metrics(
         "latency": measurements.get("total_latency_ms"),
         "packet_loss": measurements.get("worst_segment_loss_percent"),
         "latency_basis": "sum of the hop-to-hop ping RTTs actually measured",
-        "total_cost": cost,
+        "total_cost": round(sum(known_costs), 3) if known_costs else None,
         "modelled_hops": modelled,
         "path_hops": len(path) - 1,
     }
@@ -1209,14 +1303,22 @@ def least_cost_path(
     """Least cost path."""
     if source not in G or destination not in G:
         return None
+    # A missing cost is not a measured cost. It is given a neutral traversal
+    # weight here only so graph search can proceed; it is never reported as cost.
+    def weight(_u, _v, attrs):
+        value = attrs.get("cost")
+        return float(value) if value is not None else 1.0
+
     try:
-        path = nx.dijkstra_path(G, source, destination, weight="cost")
+        path = nx.dijkstra_path(G, source, destination, weight=weight)
     except (nx.NetworkXNoPath, nx.NodeNotFound):
         return None
-    cost = sum(
-        float(G[a][b].get("cost", 1)) for a, b in zip(path, path[1:])
-    )
-    return {"path": path, "cost": round(cost, 3)}
+    known = [
+        float(G[a][b]["cost"])
+        for a, b in zip(path, path[1:])
+        if G[a][b].get("cost") is not None
+    ]
+    return {"path": path, "cost": round(sum(known), 3) if known else None}
 
 
 
@@ -1264,7 +1366,11 @@ def _build_comparison(result: dict[str, Any]) -> dict[str, Any]:
 
     def margin(report):
         value = report.get("latency_margin_ms")
-        return float(value) if value is not None else 0.0
+        return float(value) if value is not None else None
+
+    def with_margin(report):
+        value = margin(report)
+        return fmt(report.get("latency_ms")) + (f" ±{value:.3f}" if value is not None else "")
 
     def winner(ospf_value, ai_value, dqn_value, lower_is_better: bool):
         vals = [("ospf", ospf_value), ("ai", ai_value), ("dqn", dqn_value)]
@@ -1281,30 +1387,31 @@ def _build_comparison(result: dict[str, Any]) -> dict[str, Any]:
     ospf_lat, ai_lat, dqn_lat = ospf["latency_ms"], ai["latency_ms"], dqn.get("latency_ms")
     rows.append({
         "parameter": "Latency (RTT)",
-        "ospf": fmt(ospf_lat) + (f" ±{margin(ospf):.3f}" if margin(ospf) else ""),
-        "ai": fmt(ai_lat) + (f" ±{margin(ai):.3f}" if margin(ai) else ""),
-        "dqn": fmt(dqn_lat) + (f" ±{margin(dqn):.3f}" if margin(dqn) else ""),
+        "ospf": with_margin(ospf),
+        "ai": with_margin(ai),
+        "dqn": with_margin(dqn) if dqn else "n/a",
         "winner": winner(ospf_lat, ai_lat, dqn_lat, True),
         "detail": "measured hop-to-hop ping RTTs; margins are measured spread",
     })
 
+    dqn_hops = dqn.get("hop_count") if dqn else None
     rows.append({
         "parameter": "Hop Count",
         "ospf": f"{ospf['hop_count']} hops",
         "ai": f"{ai['hop_count']} hops",
-        "dqn": f"{dqn.get('hop_count', 0)} hops" if dqn else "n/a",
-        "winner": winner(ospf["hop_count"], ai["hop_count"], dqn.get("hop_count"), True),
+        "dqn": "n/a" if dqn_hops is None else f"{dqn_hops} hops",
+        "winner": winner(ospf["hop_count"], ai["hop_count"], dqn_hops, True),
         "detail": "fewer hops wins; equal paths are a tie",
     })
 
-    ospf_cost = ospf["computed"].get("total_cost", 0)
-    ai_cost = ai["computed"].get("total_cost", 0)
-    dqn_cost = dqn.get("computed", {}).get("total_cost", 0)
+    ospf_cost = ospf["computed"].get("total_cost")
+    ai_cost = ai["computed"].get("total_cost")
+    dqn_cost = (dqn.get("computed") or {}).get("total_cost") if dqn else None
     rows.append({
         "parameter": "Path Cost",
-        "ospf": f"{ospf_cost:g}",
-        "ai": f"{ai_cost:g}",
-        "dqn": f"{dqn_cost:g}" if dqn else "n/a",
+        "ospf": "n/a" if ospf_cost is None else f"{ospf_cost:g}",
+        "ai": "n/a" if ai_cost is None else f"{ai_cost:g}",
+        "dqn": "n/a" if dqn_cost is None else f"{dqn_cost:g}",
         "winner": winner(ospf_cost, ai_cost, dqn_cost, True),
         "detail": "sum of OSPF interface costs on each path",
     })

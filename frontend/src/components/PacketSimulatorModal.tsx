@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { NetworkDevice, NetworkCable, PacketSimulationState, PacketGeneratorConfig } from '../types/network';
+import { deviceTypeLabel, NetworkDevice, NetworkCable, PacketSimulationState, PacketGeneratorConfig } from '../types/network';
 import { discoverRoute } from '../utils/networkRouting';
-import { ROUTING_METHOD_LABELS } from '../utils/api';
 import { getMeasuredForwarding } from '../utils/forwardingStore';
 import { isUnassignedIp } from '../utils/validation';
 import {
@@ -133,7 +132,9 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
               </select>
               <div className="text-[11px] text-ink-muted font-mono flex items-center justify-between">
                 <span>Model:</span>
-                <span className="text-ink-soft">{deviceMap.get(sourceId)?.model || 'Unknown'}</span>
+                <span className="text-ink-soft">
+                  {deviceMap.get(sourceId) ? deviceTypeLabel(deviceMap.get(sourceId)!.type) : 'Unknown'}
+                </span>
               </div>
             </div>
 
@@ -155,7 +156,9 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
               </select>
               <div className="text-[11px] text-ink-muted font-mono flex items-center justify-between">
                 <span>Model:</span>
-                <span className="text-ink-soft">{deviceMap.get(targetId)?.model || 'Unknown'}</span>
+                <span className="text-ink-soft">
+                  {deviceMap.get(targetId) ? deviceTypeLabel(deviceMap.get(targetId)!.type) : 'Unknown'}
+                </span>
               </div>
             </div>
           </div>
@@ -189,39 +192,15 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
                 <span>Computed Route Path</span>
               </span>
               {routePreview?.success ? (
-                routePreview.basis === 'measured' ? (
-                  <span
-                    className="text-[11px] font-mono px-2 py-0.5 rounded bg-ai-soft text-ai border border-ai"
-                    title="The chain the lab's traceroute read back for this pair. The packet follows what the routers are really forwarding."
-                  >
-                    {measuredForwarding?.method
-                      ? `${ROUTING_METHOD_LABELS[measuredForwarding.method]} · `
-                      : ''}
-                    lab-measured · {routePreview.hops.length} hops
-                  </span>
-                ) : (
-                  <span
-                    className="text-[11px] font-mono px-2 py-0.5 rounded bg-ok-soft text-ok border border-ok"
-                    title="Shortest-hop walk of the drawn cables. No measurement exists for this pair, or the measured path no longer maps onto the canvas."
-                  >
-                    preview · {routePreview.hops.length} hops
-                  </span>
-                )
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-panel text-ink-soft border border-line">
+                  {routePreview.hops.length} hops
+                </span>
               ) : (
                 <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-bad-soft text-bad border border-bad">
                   No Valid Path
                 </span>
               )}
             </div>
-
-            {routePreview?.success &&
-              routePreview.basis === 'canvas' &&
-              measuredForwarding && (
-                <p className="text-[10px] font-mono text-warn">
-                  The lab-measured path for this pair no longer maps onto this canvas, so this is
-                  the shortest-hop preview.
-                </p>
-              )}
 
             {routePreview?.success ? (
               <div className="flex items-center flex-wrap gap-2 pt-1 font-mono text-xs">
@@ -340,17 +319,11 @@ export const PacketSimulatorModal: React.FC<PacketSimulatorModalProps> = ({
                 </button>
               )}
             </div>
-            <p className="text-[10px] text-ink-faint font-mono">
-              Generates {genCount} packets from {sourceId} → {targetId} at {genInterval}ms intervals
-            </p>
           </div>
         </div>
 
         <div className="px-5 py-3 bg-panel border-t border-line flex items-center justify-between">
-          <div className="text-xs text-ink-muted">
-            Payload: 64-byte Ethernet frame
-          </div>
-          <div className="flex items-center space-x-2">
+          <div className="ml-auto flex items-center space-x-2">
             <button
               onClick={onClose}
               className="px-3 py-1.5 rounded-lg text-xs font-medium text-ink-muted hover:text-ink hover:bg-raised transition-colors"

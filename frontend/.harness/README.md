@@ -19,9 +19,3 @@ npm run test:home        # landing page
 npm run test:canvas      # per-account canvas storage
 npm run test:analytics   # analytics drift gate; builds a lab and takes minutes
 ```
-
-The Google token signature is checked server-side:
-
-```bash
-cd ../backend && venv/bin/python /tmp/opencode/google_verify.py
-```

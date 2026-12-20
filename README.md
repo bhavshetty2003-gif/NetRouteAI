@@ -1,50 +1,45 @@
 # NetRouteAI
 
-Draw a network, deploy it as a real Docker/FRR lab, then measure how different routing methods actually forward packets.
+Draw a network, deploy it as a real Docker/FRR lab, and see how OSPF and two learned models route packets.
 
-The designer canvas is the source of truth. Addresses you see there are allocated by the backend and used by the routers, so the network you draw is the network you measure.
+The canvas is the source of truth. The backend assigns addresses, writes the router configuration, and measures the running containers.
 
-## What it does
+## What you can do
 
-- Draw routers, switches, PCs and links on a canvas.
-- Plan addresses and OSPF costs without starting Docker.
-- Deploy the drawn topology as a live lab.
-- Measure latency, loss, throughput and OSPF convergence from inside the containers.
-- Compare OSPF, Random Forest and DQN routing.
-- Steer traffic along a chosen path and watch the packet animation follow the measured route.
+- Draw routers, switches, PCs and links.
+- Plan addresses and OSPF costs without Docker.
+- Deploy the drawing as a live lab.
+- Measure delay, loss, throughput and convergence.
+- Compare OSPF, Random Forest and a neural Q-network scorer.
+- Steer traffic along a chosen path.
 
-## Quick start
+## Start it
 
 ```bash
 ./start.sh              # API on :8000, UI on :3000
-./start.sh --lab        # also create the lab if no containers are running
+./start.sh --lab        # also deploy a lab if none is running
 ./start.sh --status
 ./start.sh --stop
 ```
 
-Open <http://localhost:3000>.
+Open <http://localhost:3000>. A first deploy waits for OSPF to learn the whole topology, including routes between areas, so it can take a couple of minutes. Areas that do not touch area 0 are joined with OSPF virtual links automatically.
 
-The first deploy takes about 40 seconds while OSPF forms adjacencies and learns routes. The Deploy button says so.
-
-## Deploy with Docker Compose
+To run everything in containers:
 
 ```bash
 docker compose up -d --build
-BIND_HOST=0.0.0.0 docker compose up -d --build   # reachable on the LAN
 ```
 
-Open <http://localhost> (or `:80` on the bound host). nginx serves the built UI and proxies the API, so the browser sees one origin.
-
-The stack binds to loopback by default because it mounts the Docker socket. Opening it to a network is a deliberate choice: `BIND_HOST`, `WEB_PORT`, `API_PORT` and `CORS_ORIGINS` are the controls.
+Open <http://localhost>. Use `BIND_HOST=0.0.0.0 docker compose up -d --build` only if you want the app reachable from your network.
 
 ## Layout
 
 | Directory | Purpose |
 |-----------|---------|
-| `frontend/` | React + Vite + TypeScript designer and analytics UI |
-| `backend/` | FastAPI API, lab deployment, measurement and model serving |
-| `docs/` | Algorithm flowcharts |
-| `scripts/` | Theme and contrast utilities |
+| `frontend/` | React designer and analytics UI |
+| `backend/` | FastAPI service, lab deployment and measurements |
+
+Frontend checks live in `frontend/.harness/`. Backend checks are `test_training.py` and `test_host_networks.py`.
 
 ## Frontend
 
@@ -56,32 +51,26 @@ npm run lint
 npm run build
 ```
 
-Harnesses under `frontend/.harness/` mount the real components against a running backend. See `frontend/.harness/README.md`.
-
 ## Backend
 
 ```bash
 cd backend
-source venv/bin/activate
-uvicorn main:app --reload --port 8000
-python test_training.py
-python test_host_networks.py
+venv/bin/python -m uvicorn main:app --reload --port 8000
+venv/bin/python test_training.py
+venv/bin/python test_host_networks.py
 ```
-
-`python` is not on PATH in this environment; use `backend/venv/bin/python`.
 
 ## Models
 
-The API reports held-out accuracy and confusion matrices for both learned routing models at `GET /api/dataset`. Only rows measured in the lab are used for evaluation.
+`GET /api/dataset` reports held-out scores for both models. Training and evaluation use measured lab rows only; synthetic rows are gone. Canvas devices carry no invented hardware facts (MAC, model, OS, uptime), and candidate-path metrics that cannot be observed are shown as `—` rather than filled with defaults.
 
-- Random Forest: congestion classifier that contributes a quality term to route ranking.
-- DQN: small neural Q-network that scores candidate paths from measured link conditions.
+Live routing uses rows collected from the exact running topology. The fingerprint includes router IDs, areas, transit links, costs and link areas, so `R1` and `R2` in one drawing are not the same network as `R1` and `R2` in another. Older rows without a fingerprint still appear in global statistics but do not train a live topology's models.
 
-Both are baseline models for comparison. The live lab remains the authority on what packets actually do.
+These models are for comparison. The running lab shows what packets actually do.
 
-## Safety notes
+## Safety
 
-The lab must never claim the machine's own network. Docker turns every bridge subnet into a host route with metric 0, which can take the machine offline. The allocator reads the host's routes and skips those ranges.
+The lab never uses the machine's own network. Docker gives bridge subnets host routes with metric 0, which can break networking. The allocator reads the host routes and avoids them.
 
 If a lab bridge has already broken networking:
 
@@ -90,27 +79,25 @@ If a lab bridge has already broken networking:
 ./start.sh --reseat
 ```
 
-The doctor removes the conflicting lab network and renews the DHCP lease. Fixing only the route is not enough: the machine can remain associated with no address.
-
-Do not restart a configured lab. Docker may hand interfaces back in a different order, leaving FRR configured against the wrong links. Re-apply the configuration instead:
+Do not restart a configured lab; Docker may return interfaces in a different order. Re-apply the configuration instead:
 
 ```bash
 ./start.sh --reapply
 ```
 
-## API highlights
+## Main API routes
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/api/lab/plan` | Resolve addresses without touching Docker |
-| POST | `/api/lab/deploy` | Deploy the drawn topology |
+| POST | `/api/lab/plan` | Resolve addresses without Docker |
+| POST | `/api/lab/deploy` | Deploy the drawing |
 | GET | `/api/lab/deploy` | Deployment state and drift |
-| POST | `/api/lab/deploy/teardown` | Remove the generated lab |
-| POST | `/api/lab/reapply` | Re-apply OSPF config to the running lab |
+| POST | `/api/lab/deploy/teardown` | Remove the lab |
+| POST | `/api/lab/reapply` | Re-apply OSPF configuration |
 | GET | `/api/lab/status` | Discover devices and links |
-| POST | `/api/analytics/live` | Measure OSPF, Random Forest and DQN for one pair |
+| POST | `/api/analytics/live` | Measure OSPF, Random Forest and Q-network for one pair |
 | POST | `/api/lab/route` | Apply or revert a chosen path |
-| GET | `/api/dataset` | Training-set statistics and held-out model scores |
+| GET | `/api/dataset` | Dataset statistics and held-out scores |
 | POST | `/api/dataset/collect` | Collect measured training rows |
 
-Accounts use `backend/auth.db`; training data uses `backend/training_data.db`. Both are gitignored.
+Accounts live in `backend/auth.db`; measurements live in `backend/training_data.db`. Both are gitignored.

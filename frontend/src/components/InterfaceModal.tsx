@@ -1,5 +1,5 @@
 import React from 'react';
-import { NetworkDevice, NetworkInterface } from '../types/network';
+import { deviceTypeLabel, NetworkDevice, NetworkInterface } from '../types/network';
 import { X, Network, Plus } from 'lucide-react';
 import { DeviceIcon } from './DeviceIcons';
 
@@ -70,7 +70,9 @@ export const InterfaceModal: React.FC<InterfaceModalProps> = ({
             <DeviceIcon type={device.type} size={40} />
             <div>
               <div className="text-xs font-medium text-ink">{device.name}</div>
-              <div className="text-[11px] text-ink-muted font-mono">{device.model}</div>
+              <div className="text-[11px] text-ink-muted font-mono">
+                {deviceTypeLabel(device.type)}
+              </div>
             </div>
           </div>
           {onAddInterface && (device.type === 'router' || device.type === 'switch') && (
@@ -143,7 +145,6 @@ export const InterfaceModal: React.FC<InterfaceModalProps> = ({
 
         <div className="px-5 py-3 bg-panel border-t border-line text-xs text-ink-muted flex items-center justify-between">
           <span>Total Interfaces: {device.interfaces.length}</span>
-          <span>Unavailable / in-use ports are disabled</span>
         </div>
       </div>
     </div>

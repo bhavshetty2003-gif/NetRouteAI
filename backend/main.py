@@ -36,7 +36,7 @@ from lab_deploy import (
     resolve_plan,
     teardown,
 )
-from lab_topology import discover_lab
+from lab_topology import discover_lab, invalidate_discovery
 from metrics_collector import (
     LabUnavailable,
     _client,
@@ -233,7 +233,9 @@ def lab_deploy_plan(request: DeployRequest):
 def lab_deploy(request: DeployRequest):
     """Lab deploy."""
     try:
-        return deploy(request.topology, wait_seconds=request.wait_seconds)
+        result = deploy(request.topology, wait_seconds=request.wait_seconds)
+        invalidate_link_conditions()
+        return result
     except DeployError as exc:
         deploy_logger.warning("deploy refused: %s", exc)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -249,6 +251,8 @@ def lab_deploy_teardown():
     except Exception:  # noqa: BLE001
         stopped = {"stopped": []}
     result = teardown()
+    invalidate_discovery()
+    invalidate_link_conditions()
     result["traffic_stopped"] = stopped.get("stopped", [])
     return result
 
@@ -257,7 +261,10 @@ def lab_deploy_teardown():
 def lab_reapply():
     """Lab reapply."""
     try:
-        return reapply()
+        result = reapply()
+        invalidate_discovery()
+        invalidate_link_conditions()
+        return result
     except DeployError as exc:
         deploy_logger.warning("re-apply refused: %s", exc)
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -336,6 +343,7 @@ def _training_row(source: str, destination: str, measurement: dict, client) -> N
     """Training row."""
     from dataset_collector import _congestion_from, _path_cost, _path_queue_state
     from ospf_ai_service import _interface_costs
+    from topology_identity import lab_signature
 
     lab = discover_lab()
     if not lab["online"]:
@@ -378,8 +386,18 @@ def _training_row(source: str, destination: str, measurement: dict, client) -> N
             "total_cost": cost,
             "congestion_level": congestion,
             "topology_id": f"{src}-{dst}",
+            "topology_signature": lab_signature(lab),
         }
     )
+    _reset_model_caches()
+
+
+def _reset_model_caches() -> None:
+    from ai_route_service import reset_training_caches as reset_rf_cache
+    from dqn_service import reset_training_caches as reset_dqn_cache
+
+    reset_rf_cache()
+    reset_dqn_cache()
 
 
 @app.post("/api/lab/measure")
@@ -875,6 +893,7 @@ def dataset_collect(request: LiveAnalyticsRequest, background_tasks: BackgroundT
         global _collect_running
         try:
             collect(max_pairs=request.max_pairs, on_progress=_log_dataset_progress)
+            _reset_model_caches()
         except Exception:
             logger.exception("dataset collection failed")
         finally:

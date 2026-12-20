@@ -32,7 +32,6 @@ import {
   OspfAreaPreview,
   OspfAreaRouter,
   RouteReport,
-  ROUTING_METHOD_LABELS,
   RoutingMethod,
   TrafficGenerator,
   applyImpairment,
@@ -83,22 +82,10 @@ function convergenceLinkLabel(result: ConvergenceResult): string {
   return `${link.container ?? '?'}/${link.interface ?? '?'}`;
 }
 
-const METHODS: Array<{ key: RoutingMethod; label: string; hint: string }> = [
-  {
-    key: 'ospf',
-    label: 'OSPF',
-    hint: 'what the routers forward now',
-  },
-  {
-    key: 'ai',
-    label: 'AI / Random Forest',
-    hint: 'model-ranked best path',
-  },
-  {
-    key: 'dqn',
-    label: 'AI / DQN',
-    hint: 'neural Q-network selection',
-  },
+const METHODS: Array<{ key: RoutingMethod; label: string }> = [
+  { key: 'ospf', label: 'OSPF' },
+  { key: 'ai', label: 'Predicted / Random Forest' },
+  { key: 'dqn', label: 'Predicted / DQN' },
 ];
 
 function PathChain({ path, highlight }: { path: string[]; highlight: string }) {
@@ -177,10 +164,7 @@ export const AnalyticsView: React.FC<{
   const drift = useMemo<{ detail: string } | null>(() => {
     if (!deployState) return null;
     if (deployState.source !== 'designer' || !deployState.plan) {
-      return {
-        detail:
-          'No lab has been built from this canvas, so the measurements come from whatever containers are running on this machine.',
-      };
+      return { detail: 'Lab not available.' };
     }
     const areaById = new Map(
       topologyRouters.map((d) => [d.id.toUpperCase(), d.ospfArea ?? 0] as const)
@@ -456,6 +440,15 @@ export const AnalyticsView: React.FC<{
   const tracedHops = e2e?.hops ?? [];
 
   const activeReport: RouteReport | undefined = live ? live[method] : undefined;
+  const reportedPaths = live
+    ? METHODS.map(({ key }) => live[key]?.path ?? [])
+    : [];
+  const allMethodsAgree =
+    reportedPaths.length === METHODS.length &&
+    reportedPaths.every((path) => path.length > 0) &&
+    reportedPaths.every(
+      (path) => JSON.stringify(path) === JSON.stringify(reportedPaths[0])
+    );
 
   const activeLinks = activeReport?.links ?? [];
 
@@ -481,7 +474,6 @@ export const AnalyticsView: React.FC<{
             </div>
             <div>
               <h2 className="text-lg font-bold text-ink">No topology to analyse</h2>
-              <p className="text-sm text-ink-soft">Add a router on the designer canvas.</p>
             </div>
           </div>
         </div>
@@ -510,9 +502,6 @@ export const AnalyticsView: React.FC<{
             </div>
             <div>
               <h2 className="text-lg font-bold text-ink">No lab is running</h2>
-              <p className="text-sm text-ink-soft">
-                Deploy the canvas from the designer to start one.
-              </p>
             </div>
           </div>
           {labError && (
@@ -529,7 +518,6 @@ export const AnalyticsView: React.FC<{
   }
 
   if (drift) {
-    const labRouters = lab.devices.filter((d) => d.type === 'router').map((d) => d.id);
     return (
       <div id="analytics-view-root" className="flex-1 h-full bg-base overflow-y-auto p-8">
         <div className="max-w-2xl mx-auto mt-16 card p-8 space-y-4">
@@ -538,17 +526,8 @@ export const AnalyticsView: React.FC<{
               <AlertTriangle className="w-6 h-6" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-ink">The running lab is not this topology</h2>
-              <p className="text-sm text-ink-soft">Deploy this canvas to measure it.</p>
+              <h2 className="text-lg font-bold text-ink">No matching lab</h2>
             </div>
-          </div>
-          <p className="text-xs font-mono text-ink-soft leading-relaxed">{drift.detail}</p>
-          <div className="space-y-1 text-xs font-mono text-ink-muted">
-            <p>On the canvas: {topologyRouters.map((d) => d.id).join(', ')}</p>
-            <p>In the running lab: {labRouters.join(', ') || '—'}</p>
-            {routerIds.length > 0 && (
-              <p>Shared, but not shown: {routerIds.join(', ')}</p>
-            )}
           </div>
           {onOpenDesigner && (
             <button onClick={onOpenDesigner} className="btn-primary">
@@ -561,7 +540,6 @@ export const AnalyticsView: React.FC<{
   }
 
   if (routerIds.length === 0) {
-    const labRouters = lab.devices.filter((d) => d.type === 'router').map((d) => d.id);
     return (
       <div id="analytics-view-root" className="flex-1 h-full bg-base overflow-y-auto p-8">
         <div className="max-w-2xl mx-auto mt-16 card p-8 space-y-4">
@@ -571,12 +549,7 @@ export const AnalyticsView: React.FC<{
             </div>
             <div>
               <h2 className="text-lg font-bold text-ink">No overlapping routers</h2>
-              <p className="text-sm text-ink-soft">Deploy this topology again.</p>
             </div>
-          </div>
-          <div className="space-y-1 text-xs font-mono text-ink-muted">
-            <p>On the canvas: {topologyRouters.map((d) => d.id).join(', ')}</p>
-            <p>In the running lab: {labRouters.join(', ') || '—'}</p>
           </div>
           {onOpenDesigner && (
             <button onClick={onOpenDesigner} className="btn-primary">
@@ -646,7 +619,7 @@ export const AnalyticsView: React.FC<{
             )}
             {reachabilityError && (
               <p className="text-[10px] font-mono mt-1 text-warn" title={reachabilityError}>
-                reachability sweep failed — hint unavailable
+                unavailable
               </p>
             )}
           </div>
@@ -735,16 +708,13 @@ export const AnalyticsView: React.FC<{
                   </span>
                   {matches !== undefined &&
                     (live?.path_taken_complete === false ? (
-                      <span className="pill-faint" title="A hop in the traceroute went unanswered, so the path the packet walked is not fully known">
-                        unverified
-                      </span>
+                      <span className="pill-faint">unverified</span>
                     ) : matches ? (
                       <span className="pill-ok">in effect</span>
                     ) : (
                       <span className="pill">not forwarding</span>
                     ))}
                 </div>
-                <p className="text-[10px] font-mono text-ink-muted mt-1">{m.hint}</p>
                 {live && (
                   <p className="text-[10px] font-mono text-ink-soft mt-1 truncate">
                     {(live[m.key]?.path ?? []).join(' → ') || 'no path'}
@@ -754,6 +724,14 @@ export const AnalyticsView: React.FC<{
             );
           })}
         </div>
+
+        {live && allMethodsAgree && (
+          <p className="text-[11px] font-mono text-ink-muted">
+            All three methods chose this path. A clean lab gives every link the same
+            delay and loss, so cost alone can settle the ranking. Impair a link and
+            rerun to see the models separate.
+          </p>
+        )}
 
         {live && (
           <p
@@ -873,21 +851,6 @@ export const AnalyticsView: React.FC<{
               </>
             )}
 
-            {tracedComplete && walked.length >= 2 && (
-              <p className="text-[11px] font-mono text-ink-muted">
-                The designer's packet animation follows this path
-                {live?.forwarding_method
-                  ? ` — ${ROUTING_METHOD_LABELS[live.forwarding_method]} is what the routers are forwarding.`
-                  : ' — it matches neither candidate exactly.'}
-              </p>
-            )}
-            {!tracedComplete && (
-              <p className="text-[11px] font-mono text-warn">
-                The trace has a gap, so the designer keeps its shortest-hop preview instead of
-                tracing a path nobody measured.
-              </p>
-            )}
-
             {live && (
               <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-line/60">
                 <span className="text-[10px] font-mono uppercase tracking-wider text-ink-muted">
@@ -910,11 +873,6 @@ export const AnalyticsView: React.FC<{
                         {m.label}
                       </span>
                     ))}
-                    {live.path_taken_matches?.ai && (
-                      <span className="text-[10px] font-mono text-ink-muted">
-                        AI and OSPF produced the same path.
-                      </span>
-                    )}
                   </>
                 )}
               </div>
@@ -969,15 +927,10 @@ export const AnalyticsView: React.FC<{
                 }
                 detail={
                   throughput
-                    ? throughput.reachable === false
-                      ? throughput.note ?? '0 Mbps — no byte delta measured'
-                      : `${(throughput.rx_bytes / 1e6).toFixed(2)} MB in / ${(throughput.tx_bytes / 1e6).toFixed(2)} MB out — median of ${throughput.samples ?? 1} × ${throughput.sample_seconds}s samples on ${throughput.container}` +
-                        (throughput.throughput_min_mbps != null && throughput.throughput_max_mbps != null
-                          ? ` (${throughput.throughput_min_mbps}–${throughput.throughput_max_mbps} Mbps per sample)`
-                          : '')
+                    ? `${(throughput.rx_bytes / 1e6).toFixed(2)} MB in / ${(throughput.tx_bytes / 1e6).toFixed(2)} MB out`
                     : throughputError
                       ? throughputError
-                      : 'Run a throughput probe to populate'
+                      : '—'
                 }
                 tone={!throughput && throughputError ? 'bad' : undefined}
                 action={<button onClick={runThroughput} className="btn-ghost !px-2 !py-1 text-[10px]">probe</button>}
@@ -994,7 +947,7 @@ export const AnalyticsView: React.FC<{
                         ? `${convergence.convergence_ms.toFixed(0)} ms`
                         : convergenceError
                           ? 'failed'
-                          : 'not measured'
+                          : '—'
                 }
                 detail={
                   convergence
@@ -1011,7 +964,7 @@ export const AnalyticsView: React.FC<{
                       }`
                     : convergenceError
                       ? convergenceError
-                      : 'not measured — press "Measure convergence" to break a link and time the recovery'
+                      : '—'
                 }
                 tone={
                   convergenceError
@@ -1049,12 +1002,9 @@ export const AnalyticsView: React.FC<{
                   <GitFork className="w-4 h-4 text-accent" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-ink">OSPF vs AI path</h3>
+                  <h3 className="text-base font-bold text-ink">OSPF vs predicted path</h3>
                   <p className="text-xs text-ink-muted font-mono">
                     {live.model} &middot; confidence {live.confidence}%
-                  </p>
-                  <p className="text-[10px] text-ink-faint font-mono mt-0.5">
-                    basis: {live.training_basis}
                   </p>
                 </div>
               </div>
@@ -1086,7 +1036,7 @@ export const AnalyticsView: React.FC<{
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               <RouteCard
-                title="OSPF (what the routers forward)"
+                title="OSPF"
                 tone="warn"
                 report={live.ospf}
                 segments={live.ospf.segments}
@@ -1094,7 +1044,7 @@ export const AnalyticsView: React.FC<{
                 forwarding={live.path_taken_matches?.ospf === true}
               />
               <RouteCard
-                title={`AI (${live.model} selection)`}
+                title={`Predicted (${live.model})`}
                 tone="accent"
                 report={live.ai}
                 segments={live.ai.segments}
@@ -1104,7 +1054,7 @@ export const AnalyticsView: React.FC<{
               />
               {live.dqn && (
                 <RouteCard
-                  title="AI (DQN selection)"
+                  title="Predicted (DQN)"
                   tone="accent"
                   report={live.dqn}
                   segments={live.dqn.segments}
@@ -1120,7 +1070,7 @@ export const AnalyticsView: React.FC<{
                   <tr>
                     <th>Parameter</th>
                     <th>OSPF</th>
-                    <th>AI</th>
+                    <th>Predicted</th>
                     <th>DQN</th>
                     <th>Better</th>
                     <th>Why</th>
@@ -1226,10 +1176,6 @@ export const AnalyticsView: React.FC<{
               <Cpu className="w-4 h-4 text-ai" />
               Candidate paths scored by {live.model}
             </h3>
-            <p className="text-[11px] text-ink-muted font-mono leading-relaxed">
-              Estimated from {live.ai_ranking_basis}. Only the chosen path is
-              measured on the wire; the rest are model estimates.
-            </p>
             <div className="space-y-2">
               {live.ai_ranking.map((candidate, index) => (
                 <div key={candidate.path.join('>')} className="space-y-1">
@@ -1239,7 +1185,7 @@ export const AnalyticsView: React.FC<{
                       <span className="truncate text-ink-soft">{candidate.path.join(' → ')}</span>
                     </span>
                     <span className="text-ink shrink-0">
-                      q={(candidate.quality * 100).toFixed(1)}% &middot; {candidate.hop_count}h &middot; cost {candidate.total_cost}
+                      q={(candidate.quality * 100).toFixed(1)}% &middot; {candidate.hop_count}h &middot; cost {candidate.total_cost === null ? '—' : candidate.total_cost}
                     </span>
                   </div>
                   <div className="h-1.5 w-full rounded-full bg-sunken overflow-hidden border border-line">
@@ -1249,9 +1195,9 @@ export const AnalyticsView: React.FC<{
                     />
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[10px] font-mono text-ink-faint">
-                    <span>est. latency {ms(candidate.estimated_latency_ms)} ms</span>
-                    <span>est. bandwidth {candidate.estimated_bandwidth_mbps.toFixed(1)} Mbps</span>
-                    <span>est. loss {candidate.estimated_packet_loss_percent.toFixed(2)}%</span>
+                    <span>est. latency {candidate.estimated_latency_ms === null ? '—' : `${ms(candidate.estimated_latency_ms)} ms`}</span>
+                    <span>est. bandwidth {candidate.estimated_bandwidth_mbps === null ? '—' : `${candidate.estimated_bandwidth_mbps.toFixed(1)} Mbps`}</span>
+                    <span>est. loss {pct(candidate.estimated_packet_loss_percent)}</span>
                   </div>
                 </div>
               ))}
@@ -1264,7 +1210,7 @@ export const AnalyticsView: React.FC<{
         {datasetStats && (datasetStats.rf_evaluation || datasetStats.dqn_evaluation) && (
           <div className="bg-panel border border-line rounded-xl p-4 space-y-3">
             <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-              Held-out model accuracy
+              Model accuracy
             </span>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {(['rf_evaluation', 'dqn_evaluation'] as const).map((key) => {

@@ -36,6 +36,7 @@ def init_db():
             label TEXT NOT NULL,
             topology_id TEXT,
             topology_type TEXT,
+            topology_signature TEXT,
             origin TEXT NOT NULL DEFAULT 'measured'
         )
     """)
@@ -46,6 +47,7 @@ def init_db():
         ("topology_type", "ALTER TABLE network_metrics ADD COLUMN topology_type TEXT"),
         ("topology_id", "ALTER TABLE network_metrics ADD COLUMN topology_id TEXT"),
         ("profile", "ALTER TABLE network_metrics ADD COLUMN profile TEXT"),
+        ("topology_signature", "ALTER TABLE network_metrics ADD COLUMN topology_signature TEXT"),
     ):
         if column not in existing:
             cursor.execute(ddl)
@@ -66,15 +68,28 @@ def classify(latency_ms: float, packet_loss: float, congestion: float) -> str:
     return "Low"
 
 
-def get_training_data() -> tuple[list[list[float]], list[str]]:
-    """Get measured training data."""
+def get_training_data(
+    topology_signature: str | None = None,
+) -> tuple[list[list[float]], list[str]]:
+    """Get measured training data, optionally scoped to one topology."""
     conn = get_db()
-    rows = conn.execute("""
-        SELECT latency_ms, packet_loss_percent, bandwidth_mbps, hop_count,
-               link_cost, congestion_level, label
-        FROM network_metrics
-        WHERE origin = 'measured'
-    """).fetchall()
+    if topology_signature is None:
+        rows = conn.execute("""
+            SELECT latency_ms, packet_loss_percent, bandwidth_mbps, hop_count,
+                   link_cost, congestion_level, label
+            FROM network_metrics
+            WHERE origin = 'measured'
+        """).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT latency_ms, packet_loss_percent, bandwidth_mbps, hop_count,
+                   link_cost, congestion_level, label
+            FROM network_metrics
+            WHERE origin = 'measured' AND topology_signature = ?
+            """,
+            (topology_signature,),
+        ).fetchall()
     conn.close()
 
     return [list(r[:6]) for r in rows], [r[6] for r in rows]
@@ -82,19 +97,20 @@ def get_training_data() -> tuple[list[list[float]], list[str]]:
 
 def insert_network_metrics(
     latency, packet_loss, bandwidth, hop_count, link_cost, congestion, label,
-    topology_id=None, topology_type=None, origin="measured", profile=None,
+    topology_id=None, topology_type=None, profile=None, topology_signature=None,
 ):
-    """Insert network metrics."""
+    """Insert measured network metrics."""
     conn = get_db()
     conn.execute("""
         INSERT INTO network_metrics
         (timestamp, latency_ms, packet_loss_percent, bandwidth_mbps, hop_count,
-         link_cost, congestion_level, label, topology_id, topology_type, origin, profile)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         link_cost, congestion_level, label, topology_id, topology_type, origin,
+         profile, topology_signature)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'measured', ?, ?)
     """, (
         datetime.now().isoformat(),
         latency, packet_loss, bandwidth, hop_count, link_cost, congestion, label,
-        topology_id, topology_type, origin, profile,
+        topology_id, topology_type, profile, topology_signature,
     ))
     conn.commit()
     conn.close()
@@ -119,8 +135,8 @@ def record_measurement(measurement: dict, topology_type: str = "lab", profile: s
         ),
         topology_id=measurement.get("topology_id"),
         topology_type=topology_type,
-        origin="measured",
         profile=profile or measurement.get("profile"),
+        topology_signature=measurement.get("topology_signature"),
     )
 
 
@@ -140,6 +156,12 @@ def dataset_stats() -> dict:
     measured_labels = conn.execute(
         "SELECT DISTINCT label FROM network_metrics WHERE origin = 'measured'"
     ).fetchall()
+    topology_counts = conn.execute("""
+        SELECT COUNT(DISTINCT topology_signature) AS known,
+               SUM(CASE WHEN topology_signature IS NULL THEN 1 ELSE 0 END) AS unscoped
+        FROM network_metrics
+        WHERE origin = 'measured'
+    """).fetchone()
     conn.close()
 
     total = row["total"] or 0
@@ -163,10 +185,12 @@ def dataset_stats() -> dict:
     return {
         "total": total,
         "measured": measured,
-        "synthetic": 0,
-        "measured_ratio": 1.0 if total else 0.0,
+        "synthetic": row["synthetic"] or 0,
+        "measured_ratio": measured / total if total else 0.0,
         "labels": {r["label"]: r["n"] for r in labels},
         "ready_for_training": ready,
         "ready_reason": reason,
         "min_training_rows": MIN_TRAINING_ROWS,
+        "topologies": topology_counts["known"] or 0,
+        "unscoped_measured": topology_counts["unscoped"] or 0,
     }

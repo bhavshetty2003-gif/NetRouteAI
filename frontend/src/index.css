@@ -1,68 +1,30 @@
 @import "tailwindcss";
 
-/* ==================================================================
-   NetRouteAI design system
-   ------------------------------------------------------------------
-   Two themes, both driven by the same token names, so a component is
-   written once and works in either. `:root` is the light theme (a warm
-   cream base); `.dark` overrides the same variables.
-
-   Why the themes are declared as plain CSS variables rather than only in
-   `@theme`: Tailwind v4's `@theme` emits its variables once at `:root`
-   and cannot be scoped to a selector, so a second theme needs its own
-   declaration. `--nra-*` holds the actual per-theme values and
-   `@theme inline` republishes them as `--color-*`, which is what makes
-   `bg-panel` / `text-ink` follow the cascade in both themes.
-
-   Rules that fall out of the scale:
-     * in dark mode surfaces get darker going "down" a layer; in light
-       mode they get warmer/darker going down. Either way `base` is the
-       page and `overlay` is the topmost interactive surface.
-     * `text-ink` is the default reading colour on every surface.
-     * `accent-ink` is *fill ink*: text drawn ON a bright accent/status
-       fill, never on a surface. Using it for a heading renders a
-       near-black word on a near-black background. `audit_contrast.py`
-       now checks it against surfaces for exactly this reason.
-
-   Values are plain hex rather than oklch() so contrast is verifiable by
-   exact sRGB math with no colour-space conversion, by
-   `scripts/audit_contrast.py`. Every pairing in BOTH themes is checked.
-   ================================================================== */
-
-/* ---------------------------- light (cream) ------------------------- */
 :root {
   color-scheme: light;
 
-  /* Surfaces: the page, then panels, cards, hovers, wells. */
   --nra-base: #fdf6ef;
   --nra-panel: #fffaf5;
   --nra-raised: #ffffff;
   --nra-overlay: #f8ece2;
   --nra-sunken: #f4e5d8;
 
-  /* Borders */
   --nra-line: #dcc5b0;
   --nra-line-strong: #bf9f83;
 
-  /* Ink: warm browns, darkest first. */
   --nra-ink: #2a1a12;
   --nra-ink-soft: #4b3527;
   --nra-ink-muted: #6a5040;
   --nra-ink-faint: #876a54;
 
-  /* Accent: deep teal, readable as text on cream. */
   --nra-accent: #0d6e85;
   --nra-accent-deep: #0a5567;
   --nra-accent-soft: #d2edf4;
   --nra-accent-ink: #ffffff;
 
-  /* Elevation. A black shadow at 40-60% is nearly invisible on a dark
-     surface and far too heavy on cream, so its strength is a per-theme
-     value rather than a literal in ~25 call sites. */
   --nra-shadow: rgba(74, 52, 38, 0.22);
   --nra-shadow-strong: rgba(74, 52, 38, 0.4);
 
-  /* Status: deepened so each clears 4.5:1 as text on cream. */
   --nra-ok: #0f7048;
   --nra-ok-soft: #d5f0e2;
   --nra-warn: #8a5400;
@@ -75,7 +37,6 @@
   --nra-ai-soft: #e9ddf8;
 }
 
-/* ------------------------------ dark (default) ---------------------- */
 .dark {
   color-scheme: dark;
 
@@ -113,13 +74,6 @@
   --nra-ai-soft: #33194d;
 }
 
-/* ------------------------- console (theme-invariant) ------------------
-   A device terminal is dark whichever theme the surrounding chrome uses, so
-   these are declared once and deliberately not overridden by `.dark`. They
-   still need their own ink: the CLI modal painted its output with
-   `text-ink`/`text-ok`/`text-bad`, which are reading colours chosen for the
-   page surface. In the cream theme those are dark browns and the whole
-   transcript went black-on-black. */
 :root {
   --nra-console: #05090f;
   --nra-console-raised: #0d1620;
@@ -132,10 +86,6 @@
   --nra-console-warn: #fbbf24;
 }
 
-/* Republish the per-theme values under the names Tailwind generates
-   utilities from. `inline` makes each utility emit `var(--nra-*)` rather
-   than copying the value, which is what lets the same class follow the
-   active theme. */
 @theme inline {
   --color-base: var(--nra-base);
   --color-panel: var(--nra-panel);
@@ -179,9 +129,7 @@
 }
 
 @layer base {
-  /* Applied by the theme toggle before first paint, so a reload never
-     flashes the wrong theme. The class also drives colour-scheme, which
-     is what makes native scrollbars and form controls follow. */
+
   html {
     color-scheme: light;
   }
@@ -207,8 +155,6 @@
       Consolas, monospace;
   }
 
-  /* A visible focus ring everywhere, so keyboard users can see where they
-     are. The default outline is removed only where this replaces it. */
   :focus-visible {
     outline: 2px solid var(--nra-accent);
     outline-offset: 2px;
@@ -220,7 +166,6 @@
     color: var(--nra-ink);
   }
 
-  /* Scrollbars were invisible against the dark chrome. */
   * {
     scrollbar-width: thin;
     scrollbar-color: var(--nra-line-strong) transparent;
@@ -242,15 +187,6 @@
   }
 }
 
-/* ==================================================================
-   Component primitives
-
-   The shared base of each family is declared once on a selector list and
-   the variants then only add colour, rather than repeating a dozen
-   classes at every call site. Repetition is what let the palette drift
-   apart in the first place. Only real Tailwind utilities are @applied --
-   v4 cannot @apply a custom class.
-   ================================================================== */
 @layer components {
   .btn,
   .btn-primary,
@@ -263,12 +199,10 @@
            disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none;
   }
 
-  /* Primary: the accent fill, with the theme's fill ink on top of it. */
   .btn-primary {
     @apply bg-accent text-accent-ink hover:bg-accent-deep;
   }
 
-  /* Secondary: outlined, reads clearly against any surface. */
   .btn-secondary {
     @apply bg-raised text-ink border border-line-strong hover:bg-overlay
            hover:border-accent;
@@ -288,7 +222,6 @@
            hover:text-accent-ink;
   }
 
-  /* Surfaces */
   .panel {
     @apply bg-panel border-line;
   }
@@ -297,7 +230,6 @@
     @apply bg-raised border border-line rounded-xl;
   }
 
-  /* Form controls */
   .field {
     @apply w-full bg-sunken border border-line-strong rounded-lg px-3 py-2
            text-xs text-ink placeholder:text-ink-faint
@@ -309,7 +241,6 @@
            mb-1.5;
   }
 
-  /* Status pill */
   .pill,
   .pill-ok,
   .pill-warn,
@@ -330,12 +261,6 @@
   .pill-accent { @apply bg-accent-soft text-accent; }
   .pill-faint { @apply bg-sunken text-ink-muted border border-line; }
 
-  /* Elevation. Tailwind v4's `shadow-sm`/`md`/`lg`/`xl` build their blur from
-     `--tw-shadow` and their colour from `--tw-shadow-color`, so setting only
-     the colour composes with whichever size is in use. `shadow-lift-strong` was
-     used at ~25 call sites instead: invisible against a dark surface and
-     overpowering against cream, and a literal opacity in the class list
-     cannot respond to the theme. */
   .shadow-lift {
     --tw-shadow-color: var(--nra-shadow);
   }
@@ -343,7 +268,6 @@
     --tw-shadow-color: var(--nra-shadow-strong);
   }
 
-  /* Data table used by the analytics panels */
   .data-table {
     @apply w-full text-xs border-collapse;
   }
@@ -359,7 +283,6 @@
   }
 }
 
-/* Subtle grid on the canvas, tuned to the surface colours. */
 .bg-grid-pattern {
   background-size: 36px 36px;
   background-image:

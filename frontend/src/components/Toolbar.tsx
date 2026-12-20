@@ -73,7 +73,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               ? 'bg-accent text-accent-ink ring-2 ring-accent ring-offset-1 ring-offset-base animate-pulse'
               : 'bg-panel hover:bg-overlay text-ink border border-line'
           }`}
-          title="Connect devices by clicking source then destination device"
+          title="Connect devices"
         >
           <Link2 className="w-3.5 h-3.5" />
           <span>{isConnectMode ? 'Connecting...' : 'Connect'}</span>
@@ -87,7 +87,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               ? 'bg-accent/20 text-accent border border-accent/80 shadow-md shadow-lift-strong'
               : 'bg-panel hover:bg-overlay text-ink border border-line'
           }`}
-          title="Open Drawing Palette (Annotations, Shapes & Text Labels)"
+          title="Open Drawing Palette"
         >
           <Palette className={`w-3.5 h-3.5 ${isDrawingPaletteOpen ? 'text-accent' : 'text-ink-soft'}`} />
           <span>Drawing Palette</span>
@@ -104,7 +104,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               ? 'bg-accent/20 text-accent border border-accent ring-1 ring-accent'
               : 'bg-panel hover:bg-overlay text-ink-soft border border-line'
           }`}
-          title="Drag and select multiple routers, switches, PCs, and annotations"
+          title="Box select"
         >
           <BoxSelect className="w-3.5 h-3.5 text-accent" />
           <span>{isMarqueeMode ? 'Box Select (Active)' : 'Box Select'}</span>
@@ -114,7 +114,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           id="toolbar-select-all-btn"
           onClick={onSelectAllDevices}
           className="flex items-center space-x-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-panel hover:bg-overlay text-ink-soft border border-line transition-colors cursor-pointer"
-          title="Select all devices on canvas"
+          title="Select all"
         >
           <CheckSquare className="w-3.5 h-3.5 text-accent" />
           <span>Select All</span>
@@ -131,11 +131,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                 ? 'bg-gradient-to-r from-ai to-info hover:from-ai hover:to-info text-accent-ink shadow-md shadow-lift-strong cursor-pointer'
                 : 'bg-panel/40 text-ink-faint border border-line cursor-not-allowed'
           }`}
-          title={
-            canDeploy
-              ? 'Send this topology to the backend, build it as the running lab, and wait for OSPF to converge before returning (about 40 seconds)'
-              : 'Draw at least two routers and connect them to deploy'
-          }
+          title="Deploy lab"
         >
           <Rocket className="w-3.5 h-3.5" />
           <span>{isDeploying ? 'Deploying...' : 'Deploy'}</span>
@@ -150,7 +146,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               ? 'bg-warn-soft/80 text-warn cursor-wait'
               : 'bg-gradient-to-r from-ok to-info hover:from-ok hover:to-info text-accent-ink shadow-md shadow-lift-strong'
           }`}
-          title="Choose Source and Target to transmit glowing data frames"
+          title="Send packet"
         >
           <Send className="w-3.5 h-3.5" />
           <span>{isSimulating ? 'Simulating...' : 'Send Packet'}</span>
@@ -167,11 +163,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               ? 'bg-bad-soft/80 hover:bg-bad-soft text-bad border border-bad shadow-sm cursor-pointer'
               : 'bg-panel/40 text-ink-faint border border-line cursor-not-allowed'
           }`}
-          title={
-            selectedCount > 1
-              ? `Delete all ${selectedCount} selected items (Routers, Switches, PCs, Annotations)`
-              : 'Delete selected device, cable, or annotation'
-          }
+          title="Delete selected"
         >
           <Trash2 className="w-3.5 h-3.5" />
           <span>{selectedCount > 1 ? `Delete Selected (${selectedCount})` : 'Delete'}</span>

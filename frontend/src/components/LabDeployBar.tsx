@@ -6,7 +6,6 @@ interface LabDeployBarProps {
   routerCount: number;
   linkCount: number;
   deployState: DeployState | null;
-  matchesCanvas: boolean;
   isBusy: boolean;
   isPlanning: boolean;
   message: { kind: 'ok' | 'bad'; text: string } | null;
@@ -18,7 +17,6 @@ export const LabDeployBar: React.FC<LabDeployBarProps> = ({
   routerCount,
   linkCount,
   deployState,
-  matchesCanvas,
   isBusy,
   isPlanning,
   message,
@@ -30,9 +28,7 @@ export const LabDeployBar: React.FC<LabDeployBarProps> = ({
 
   const status = !running
     ? { text: 'No lab running', tone: 'text-ink-muted' }
-    : matchesCanvas
-      ? { text: `Running this canvas (${deployState?.plan?.routers.length ?? routerCount} routers)`, tone: 'text-ok' }
-      : { text: 'Running a lab that is out of step with this canvas', tone: 'text-warn' };
+    : { text: 'Lab running', tone: 'text-ok' };
 
   return (
     <div className="border-b border-line bg-base px-3 py-2">
@@ -53,7 +49,6 @@ export const LabDeployBar: React.FC<LabDeployBarProps> = ({
             onClick={onPlan}
             disabled={isBusy || isPlanning || !canDeploy}
             className="flex items-center gap-1.5 rounded border border-line bg-panel px-2.5 py-1.5 text-[11px] font-semibold text-ink-muted hover:text-ink-soft hover:border-ink-faint disabled:opacity-40 disabled:cursor-not-allowed"
-            title="Allocate an address for every unaddressed link"
           >
             {isPlanning ? <Loader2 className="w-3 h-3 animate-spin" /> : <Container className="w-3 h-3" />}
             Plan addresses
@@ -65,7 +60,6 @@ export const LabDeployBar: React.FC<LabDeployBarProps> = ({
               onClick={onTeardown}
               disabled={isBusy}
               className="flex items-center gap-1.5 rounded border border-line bg-panel px-2.5 py-1.5 text-[11px] font-semibold text-ink-muted hover:text-bad hover:border-bad/50 disabled:opacity-40 disabled:cursor-not-allowed"
-              title="Stop and remove the running lab"
             >
               <Trash2 className="w-3 h-3" />
               Remove
@@ -73,12 +67,6 @@ export const LabDeployBar: React.FC<LabDeployBarProps> = ({
           )}
         </div>
       </div>
-
-      {!canDeploy && (
-        <p className="text-[10px] text-ink-faint mt-1">
-          Draw at least two routers and connect them to build a lab.
-        </p>
-      )}
 
       {message && (
         <p

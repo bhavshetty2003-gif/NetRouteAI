@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { NetworkDevice } from '../types/network';
+import { deviceTypeLabel, NetworkDevice } from '../types/network';
 import { Terminal, X, Maximize2, Minimize2, Trash2 } from 'lucide-react';
 import { validateIPv4, validateSubnetMask, validateDefaultGateway, validateIpMaskPair, isUnassignedIp } from '../utils/validation';
 import { pingLabDevice } from '../utils/api';
@@ -41,10 +41,9 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       setSelectedInterface('');
       setInputVal('');
       setLines([
-        { text: `--- NetRouteAI Cisco IOS CLI Simulator [${device.model}] ---`, type: 'output' },
-        { text: `System uptime is ${device.uptime}`, type: 'output' },
+        { text: `--- NetRouteAI CLI Simulator ---`, type: 'output' },
         { text: ``, type: 'output' },
-        { text: `Press 'help' or '?' for available Cisco commands. Type 'enable' to begin.`, type: 'output' },
+        { text: `Press 'help' or '?' for available commands. Type 'enable' to begin.`, type: 'output' },
         { text: ``, type: 'output' },
       ]);
     }
@@ -101,20 +100,20 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       if (mode === 'user') {
         newOutput.push(
           { text: `  enable             - Turn on privileged commands`, type: 'output' },
-          { text: `  show version       - Display system hardware & software status`, type: 'output' },
-          { text: `  show ip int brief  - Display summary status of interfaces`, type: 'output' },
-          { text: `  ping <ip>          - Send ICMP echo packets to destination`, type: 'output' },
+          { text: `  show version       - Show version`, type: 'output' },
+          { text: `  show ip int brief  - Show interfaces`, type: 'output' },
+          { text: `  ping <ip>          - Send ICMP echo`, type: 'output' },
           { text: `  clear              - Clear terminal screen`, type: 'output' },
           { text: `  exit               - Exit current session`, type: 'output' }
         );
       } else if (mode === 'privileged') {
         newOutput.push(
-          { text: `  configure terminal - Enter global configuration mode`, type: 'output' },
+          { text: `  configure terminal - Enter configuration mode`, type: 'output' },
           { text: `  disable            - Return to user EXEC mode`, type: 'output' },
-          { text: `  show running-config- Display current operating configuration`, type: 'output' },
-          { text: `  show ip int brief  - Display summary status of interfaces`, type: 'output' },
-          { text: `  show version       - Display system hardware & software status`, type: 'output' },
-          { text: `  ping <ip>          - Send ICMP echo packets to destination`, type: 'output' },
+          { text: `  show running-config- Show configuration`, type: 'output' },
+          { text: `  show ip int brief  - Show interfaces`, type: 'output' },
+          { text: `  show version       - Show version`, type: 'output' },
+          { text: `  ping <ip>          - Send ICMP echo`, type: 'output' },
           { text: `  clear              - Clear terminal screen`, type: 'output' },
           { text: `  exit               - Exit privileged EXEC mode`, type: 'output' }
         );
@@ -187,7 +186,7 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
     if ((mainCmd === 'configure' && arg1 === 'terminal') || trimmed === 'conf t') {
       if (mode === 'privileged') {
         setMode('config');
-        newOutput.push({ text: `Enter configuration commands, one per line. End with CNTL/Z or 'end'.`, type: 'output' });
+        newOutput.push({ text: `Enter configuration commands, one per line. End with 'end'.`, type: 'output' });
       } else {
         newOutput.push({ text: `% Command not allowed in this mode. Type 'enable' first.`, type: 'error' });
       }
@@ -338,8 +337,7 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
         const updated: NetworkDevice = { ...device, interfaces: updatedInterfaces };
         onUpdateDevice(updated);
         newOutput.push(
-          { text: `%LINK-3-UPDOWN: Interface ${selectedInterface}, changed state to up`, type: 'success' },
-          { text: `%LINEPROTO-5-UPDOWN: Line protocol on Interface ${selectedInterface}, changed state to up`, type: 'success' }
+          { text: `%LINK-3-UPDOWN: Interface ${selectedInterface}, changed state to up`, type: 'success' }
         );
       } else {
         newOutput.push({ text: `% Command only valid in interface configuration mode.`, type: 'error' });
@@ -360,8 +358,7 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
         const updated: NetworkDevice = { ...device, interfaces: updatedInterfaces };
         onUpdateDevice(updated);
         newOutput.push(
-          { text: `%LINK-5-CHANGED: Interface ${selectedInterface}, changed state to administratively down`, type: 'output' },
-          { text: `%LINEPROTO-5-UPDOWN: Line protocol on Interface ${selectedInterface}, changed state to down`, type: 'output' }
+          { text: `%LINK-5-CHANGED: Interface ${selectedInterface}, changed state to administratively down`, type: 'output' }
         );
       } else {
         newOutput.push({ text: `% Command only valid in interface configuration mode.`, type: 'error' });
@@ -374,18 +371,7 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       if (mode === 'privileged' || mode === 'config' || mode === 'config-if') {
         const hostname = device.cliConfig?.hostname || device.name;
         newOutput.push(
-          { text: `Building configuration...`, type: 'output' },
-          { text: `Current configuration : 1842 bytes`, type: 'output' },
-          { text: `!`, type: 'output' },
-          { text: `version ${device.iosVersion.split(' ')[0] || '15.5'}`, type: 'output' },
-          { text: `service timestamps debug datetime msec`, type: 'output' },
-          { text: `service timestamps log datetime msec`, type: 'output' },
-          { text: `no service password-encryption`, type: 'output' },
-          { text: `!`, type: 'output' },
           { text: `hostname ${hostname}`, type: 'output' },
-          { text: `!`, type: 'output' },
-          { text: `ip cef`, type: 'output' },
-          { text: `no ipv6 cef`, type: 'output' },
           { text: `!`, type: 'output' }
         );
 
@@ -399,23 +385,11 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
               type: 'output',
             },
             { text: iface.status === 'down' ? ` shutdown` : ` no shutdown`, type: 'output' },
-            { text: ` duplex auto`, type: 'output' },
-            { text: ` speed auto`, type: 'output' },
             { text: `!`, type: 'output' }
           );
         });
 
-        newOutput.push(
-          { text: `ip forward-protocol nd`, type: 'output' },
-          { text: `no ip http server`, type: 'output' },
-          { text: `no ip http secure-server`, type: 'output' },
-          { text: `!`, type: 'output' },
-          { text: `line con 0`, type: 'output' },
-          { text: `line vty 0 4`, type: 'output' },
-          { text: ` login`, type: 'output' },
-          { text: `!`, type: 'output' },
-          { text: `end`, type: 'output' }
-        );
+        newOutput.push({ text: `end`, type: 'output' });
       } else {
         newOutput.push({ text: `% Command available in Privileged EXEC mode ('enable')`, type: 'error' });
       }
@@ -430,11 +404,11 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
     ) {
       newOutput.push(
         {
-          text: `Interface                  IP-Address      OK? Method Status                Protocol`,
+          text: `Interface                  IP-Address      Status                Protocol`,
           type: 'output',
         },
         {
-          text: `--------------------------------------------------------------------------------`,
+          text: `--------------------------------------------------------------------------`,
           type: 'output',
         }
       );
@@ -442,12 +416,10 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       device.interfaces.forEach((iface) => {
         const namePad = iface.name.padEnd(26, ' ');
         const ipPad = (iface.ipAddress || 'unassigned').padEnd(16, ' ');
-        const okPad = 'YES '.padEnd(4, ' ');
-        const methodPad = (iface.ipAddress === 'unassigned' ? 'unset ' : 'manual').padEnd(7, ' ');
         const statusPad = (iface.status === 'up' ? 'up' : 'administratively down').padEnd(22, ' ');
         const protoPad = iface.status === 'up' && iface.connectedTo ? 'up' : 'down';
         newOutput.push({
-          text: `${namePad}${ipPad}${okPad}${methodPad}${statusPad}${protoPad}`,
+          text: `${namePad}${ipPad}${statusPad}${protoPad}`,
           type: iface.status === 'up' ? 'success' : 'output',
         });
       });
@@ -457,15 +429,8 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
 
     if ((mainCmd === 'show' || mainCmd === 'sh') && arg1 === 'version') {
       newOutput.push(
-        { text: `Cisco IOS Software, ${device.model} Software (${device.model}-UNIVERSALK9-M)`, type: 'output' },
-        { text: `Technical Support: http://www.cisco.com/techsupport`, type: 'output' },
-        { text: `ROM: System Bootstrap, Version 15.1(4)M4, RELEASE SOFTWARE (fc1)`, type: 'output' },
-        { text: `${device.name} uptime is ${device.uptime}`, type: 'output' },
-        { text: `System returned to ROM by power-on`, type: 'output' },
-        { text: `System image file is "flash0:${device.model.toLowerCase()}-universalk9-mz.SPA.155-3.M4.bin"`, type: 'output' },
-        { text: `Hardware: ${device.model} processor with 512MB/128MB of memory.`, type: 'output' },
-        { text: `MAC Address: ${device.macAddress}`, type: 'output' },
-        { text: `Configuration register is 0x2102`, type: 'output' }
+        { text: `NetRouteAI CLI Simulator`, type: 'output' },
+        { text: `Device: ${device.name} (${deviceTypeLabel(device.type)})`, type: 'output' }
       );
       setLines((prev) => [...prev, ...newOutput]);
       return;
@@ -482,7 +447,7 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
       const count = /repeat\s+(\d+)/i.exec(inputVal)?.[1]
         ? Number(/repeat\s+(\d+)/i.exec(inputVal)![1])
         : 5;
-      newOutput.push({ text: `Pinging ${pingTarget} from ${device.name} ...`, type: 'output' });
+      newOutput.push({ text: `Pinging ${pingTarget} from deployed container ${device.id} ...`, type: 'output' });
       setLines((prev) => [...prev, ...newOutput]);
 
       pingLabDevice(device.id, pingTarget, Math.min(20, Math.max(1, count)))
@@ -571,11 +536,11 @@ export const CiscoCLIModal: React.FC<CiscoCLIModalProps> = ({
               <div className="flex items-center space-x-2">
                 <span className="text-sm font-semibold text-ink">{device.name}</span>
                 <span className="text-xs px-2 py-0.5 rounded bg-panel text-accent font-mono">
-                  {device.model} - Cisco IOS CLI
+                  {deviceTypeLabel(device.type)} · CLI Simulator
                 </span>
               </div>
               <p className="text-[11px] text-ink-muted font-mono">
-                Port Console: Serial0 | IP: {isUnassignedIp(device.ipAddress) ? 'unassigned' : device.ipAddress}
+                IP: {isUnassignedIp(device.ipAddress) ? 'unassigned' : device.ipAddress}
               </p>
             </div>
           </div>

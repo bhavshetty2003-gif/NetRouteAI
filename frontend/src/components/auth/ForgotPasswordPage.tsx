@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Mail, Lock, KeyRound, ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { Mail, Lock, KeyRound, ArrowLeft } from 'lucide-react';
 import { AuthAlert, AuthField, AuthShell, AuthSubmit } from './AuthUi';
 import { AuthError, requestPasswordReset, resetPassword } from '../../utils/auth';
 
@@ -79,7 +79,6 @@ export const ForgotPasswordPage: React.FC<ForgotPasswordPageProps> = ({ onGoToLo
     return (
       <AuthShell
         title="Password changed"
-        subtitle="Your password has been updated. Every existing session has been signed out."
         onClose={onClose}
       >
         <AuthAlert
@@ -103,7 +102,6 @@ export const ForgotPasswordPage: React.FC<ForgotPasswordPageProps> = ({ onGoToLo
     return (
       <AuthShell
         title="Set a new password"
-        subtitle={`Enter the code issued for ${email.trim() || 'your email address'}.`}
         onClose={onClose}
       >
         <form onSubmit={handleReset} className="space-y-4" noValidate>
@@ -180,7 +178,6 @@ export const ForgotPasswordPage: React.FC<ForgotPasswordPageProps> = ({ onGoToLo
   return (
     <AuthShell
       title="Forgot your password?"
-      subtitle="Enter the email address you registered with and we will issue a reset code."
       onClose={onClose}
     >
       <form onSubmit={handleRequest} className="space-y-4" noValidate>
@@ -211,12 +208,6 @@ export const ForgotPasswordPage: React.FC<ForgotPasswordPageProps> = ({ onGoToLo
           Back to sign in
         </button>
       </div>
-
-      <p className="text-[10px] text-ink-muted text-center leading-relaxed flex items-start gap-1.5 justify-center">
-        <CheckCircle2 className="w-3 h-3 mt-0.5 shrink-0" />
-        The response is the same whether or not the address is registered, so this cannot be used
-        to discover which emails have accounts.
-      </p>
     </AuthShell>
   );
 };

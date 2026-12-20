@@ -4,13 +4,20 @@ export type InterfaceStatus = 'up' | 'down';
 
 export type DeviceStatus = 'running' | 'stopped';
 
+/** Canvas devices are drawings, not inventory. Only their type is known locally. */
+export function deviceTypeLabel(type: DeviceType): string {
+  return type === 'router' ? 'Router' : type === 'switch' ? 'Switch' : 'PC';
+}
+
+/** Hardware/software facts are not read from the canvas; never invent them. */
+export const NOT_AVAILABLE = 'Not available (no device was queried)';
+
 export interface NetworkInterface {
   id: string;
   name: string;
   ipAddress: string;
   subnetMask: string;
   status: InterfaceStatus;
-  macAddress: string;
   connectedTo: {
     deviceId: string;
     interfaceId: string;
@@ -34,12 +41,8 @@ export interface NetworkDevice {
   ipAddress: string;
   subnetMask: string;
   gateway: string;
-  macAddress: string;
   interfaces: NetworkInterface[];
   ospfArea?: number;
-  model: string;
-  iosVersion: string;
-  uptime: string;
   cliConfig: DeviceCLIConfig;
   status: DeviceStatus;
 }

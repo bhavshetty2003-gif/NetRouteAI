@@ -119,6 +119,11 @@ def discover_lab(ttl: float = 10.0) -> dict[str, Any]:
     return _cached_discovery(bucket)
 
 
+def invalidate_discovery() -> None:
+    """Forget cached lab discovery after a lab change."""
+    _cached_discovery.cache_clear()
+
+
 def _discover() -> dict[str, Any]:
     client = _client()
     if client is None:
@@ -223,31 +228,6 @@ def _discover() -> dict[str, Any]:
         "ip_index": ip_index,
         "error": None if devices else "No lab containers running",
     }
-
-
-def lab_to_topology(lab: dict[str, Any]) -> dict[str, Any]:
-    """Lab to topology."""
-    devices = [
-        {
-            "id": d["id"],
-            "type": d["type"],
-            "name": d["name"],
-            "ip_address": lab["ip_index"].get(d["id"]),
-        }
-        for d in lab["devices"]
-    ]
-    links = [
-        {
-            "source": l["source"],
-            "target": l["target"],
-            "cost": 10,
-            "bandwidth": 1000,
-            "latency": 1,
-            "loss_probability": 0.0,
-        }
-        for l in lab["links"]
-    ]
-    return {"devices": devices, "links": links, "auto_ip": False}
 
 
 def adjacency(lab: dict[str, Any]) -> dict[str, set[str]]:

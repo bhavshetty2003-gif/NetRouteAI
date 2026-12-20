@@ -9,7 +9,6 @@ export function createRouterInterfaces(count: number = 8): NetworkInterface[] {
       ipAddress: 'unassigned',
       subnetMask: '',
       status: 'up',
-      macAddress: `00:1B:D4:${Math.floor(Math.random() * 89 + 10)}:${Math.floor(Math.random() * 89 + 10)}:0${i}`,
       connectedTo: null,
     });
   }
@@ -25,7 +24,6 @@ export function createSwitchInterfaces(count: number = 8): NetworkInterface[] {
       ipAddress: 'unassigned',
       subnetMask: '255.255.255.0',
       status: 'up',
-      macAddress: `00:1E:F7:${Math.floor(Math.random() * 89 + 10)}:${Math.floor(Math.random() * 89 + 10)}:0${i}`,
       connectedTo: null,
     });
   }
@@ -40,7 +38,6 @@ export function createPCInterfaces(): NetworkInterface[] {
       ipAddress: 'unassigned',
       subnetMask: '',
       status: 'up',
-      macAddress: `00:50:79:${Math.floor(Math.random() * 89 + 10)}:${Math.floor(Math.random() * 89 + 10)}:AA`,
       connectedTo: null,
     },
   ];
@@ -64,11 +61,7 @@ export function getStarTopology(): { devices: NetworkDevice[]; cables: NetworkCa
     ipAddress: '192.168.1.254',
     subnetMask: '255.255.255.0',
     gateway: '192.168.1.1',
-    macAddress: '00:1E:F7:11:00:01',
     interfaces: createSwitchInterfaces(8),
-    model: 'Cisco Catalyst 2960',
-    iosVersion: '15.0(2)SE4',
-    uptime: '60 days',
     status: 'running',
     cliConfig: { hostname: 'SW1-Core', history: ['enable'] },
   };
@@ -100,11 +93,7 @@ export function getStarTopology(): { devices: NetworkDevice[]; cables: NetworkCa
       ipAddress: cfg.ip,
       subnetMask: '255.255.255.0',
       gateway: '192.168.1.1',
-      macAddress: `00:50:79:11:22:0${idx + 1}`,
       interfaces: cfg.type === 'router' ? createRouterInterfaces(8) : createPCInterfaces(),
-      model: cfg.type === 'router' ? 'Cisco 2901' : 'Workstation Node',
-      iosVersion: cfg.type === 'router' ? '15.4(3)M' : 'NetOS 11',
-      uptime: '12 days',
     status: 'running',
       cliConfig: { hostname: cfg.name, history: ['enable'] },
     };
@@ -147,7 +136,7 @@ export function getMeshTopology(): { devices: NetworkDevice[]; cables: NetworkCa
     { id: 'R4', x: 380, y: 480, ip: '10.0.4.1' },
   ];
 
-  const devices: NetworkDevice[] = routerCoords.map((r, i) => ({
+  const devices: NetworkDevice[] = routerCoords.map((r) => ({
     id: r.id,
     name: r.id,
     type: 'router',
@@ -156,11 +145,7 @@ export function getMeshTopology(): { devices: NetworkDevice[]; cables: NetworkCa
     ipAddress: r.ip,
     subnetMask: '255.255.255.0',
     gateway: '0.0.0.0',
-    macAddress: `00:1B:D4:33:55:0${i + 1}`,
     interfaces: createRouterInterfaces(8),
-    model: 'Cisco 2911 ISR',
-    iosVersion: '15.5(3)M',
-    uptime: '99 days',
     status: 'running',
     cliConfig: { hostname: r.id, history: ['enable', 'show ip route'] },
   }));
@@ -221,11 +206,7 @@ export function getRingTopology(): { devices: NetworkDevice[]; cables: NetworkCa
       ipAddress: `172.16.${i + 1}.1`,
       subnetMask: '255.255.255.0',
       gateway: '0.0.0.0',
-      macAddress: `00:1B:D4:77:88:0${i + 1}`,
       interfaces: createRouterInterfaces(8),
-      model: 'Cisco 2901',
-      iosVersion: '15.4(3)M',
-      uptime: '30 days',
     status: 'running',
       cliConfig: { hostname: id, history: ['enable'] },
     });
@@ -269,11 +250,7 @@ export function getTreeTopology(): { devices: NetworkDevice[]; cables: NetworkCa
     ipAddress: '10.0.0.1',
     subnetMask: '255.255.255.0',
     gateway: '0.0.0.0',
-    macAddress: '00:1B:D4:00:00:01',
     interfaces: createRouterInterfaces(8),
-    model: 'Cisco 3945 ISR',
-    iosVersion: '15.5(3)M',
-    uptime: '180 days',
     status: 'running',
     cliConfig: { hostname: 'Core-Router', history: ['enable'] },
   };
@@ -287,11 +264,7 @@ export function getTreeTopology(): { devices: NetworkDevice[]; cables: NetworkCa
     ipAddress: '10.0.1.2',
     subnetMask: '255.255.255.0',
     gateway: '10.0.0.1',
-    macAddress: '00:1E:F7:01:00:01',
     interfaces: createSwitchInterfaces(8),
-    model: 'Catalyst 3650',
-    iosVersion: '16.3.3',
-    uptime: '45 days',
     status: 'running',
     cliConfig: { hostname: 'Dist-SW1', history: ['enable'] },
   };
@@ -305,11 +278,7 @@ export function getTreeTopology(): { devices: NetworkDevice[]; cables: NetworkCa
     ipAddress: '10.0.2.2',
     subnetMask: '255.255.255.0',
     gateway: '10.0.0.1',
-    macAddress: '00:1E:F7:02:00:01',
     interfaces: createSwitchInterfaces(8),
-    model: 'Catalyst 3650',
-    iosVersion: '16.3.3',
-    uptime: '45 days',
     status: 'running',
     cliConfig: { hostname: 'Dist-SW2', history: ['enable'] },
   };
@@ -360,7 +329,6 @@ export function getTreeTopology(): { devices: NetworkDevice[]; cables: NetworkCa
       ipAddress: cfg.ip,
       subnetMask: '255.255.255.0',
       gateway: cfg.sw.gateway,
-      macAddress: `00:50:79:00:${cfg.id.slice(-2)}:01`,
       interfaces: [
         {
           id: 'Fa0',
@@ -368,13 +336,9 @@ export function getTreeTopology(): { devices: NetworkDevice[]; cables: NetworkCa
           ipAddress: cfg.ip,
           subnetMask: '255.255.255.0',
           status: 'up',
-          macAddress: `00:50:79:00:${cfg.id.slice(-2)}:01`,
           connectedTo: { deviceId: cfg.sw.id, interfaceId: cfg.swPort, cableId: `c-${cfg.id}` },
         },
       ],
-      model: 'Enterprise PC',
-      iosVersion: 'NetOS 11',
-      uptime: '8 days',
     status: 'running',
       cliConfig: { hostname: cfg.name, history: ['ipconfig'] },
     };
@@ -422,11 +386,7 @@ export function getBusTopology(): { devices: NetworkDevice[]; cables: NetworkCab
       ipAddress: `192.168.100.${i + 2}`,
       subnetMask: '255.255.255.0',
       gateway: '192.168.100.1',
-      macAddress: `00:1E:F7:88:00:0${i + 1}`,
       interfaces: createSwitchInterfaces(4),
-      model: 'Cisco 2960',
-      iosVersion: '15.0',
-      uptime: '15 days',
     status: 'running',
       cliConfig: { hostname: swId, history: ['enable'] },
     };
@@ -441,7 +401,6 @@ export function getBusTopology(): { devices: NetworkDevice[]; cables: NetworkCab
       ipAddress: `192.168.100.${10 + i}`,
       subnetMask: '255.255.255.0',
       gateway: '192.168.100.1',
-      macAddress: `00:50:79:88:00:0${i + 1}`,
       interfaces: [
         {
           id: 'Fa0',
@@ -449,13 +408,9 @@ export function getBusTopology(): { devices: NetworkDevice[]; cables: NetworkCab
           ipAddress: `192.168.100.${10 + i}`,
           subnetMask: '255.255.255.0',
           status: 'up',
-          macAddress: `00:50:79:88:00:0${i + 1}`,
           connectedTo: { deviceId: swId, interfaceId: 'Fa0/1', cableId: `c-pc-tap-${i}` },
         },
       ],
-      model: 'Workstation',
-      iosVersion: 'NetOS 11',
-      uptime: '6 days',
     status: 'running',
       cliConfig: { hostname: pcId, history: ['ipconfig'] },
     };

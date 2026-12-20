@@ -367,20 +367,13 @@ export const DrawingPalette: React.FC<DrawingPaletteProps> = ({
                       ? 'bg-accent-soft border-accent text-accent shadow-md shadow-lift-strong'
                       : 'bg-panel/60 border-line/60 text-ink-soft hover:bg-raised hover:text-accent'
                   }`}
-                  title="Text Label (Click on canvas to type immediately)"
+                  title="Text Label"
                 >
                   <div className="flex items-center space-x-1 mb-1">
                     <Type className="w-4 h-4 text-accent" />
                     <span className="text-[10px] font-bold">Text Label</span>
                   </div>
-                  <span className="text-[9px] text-ink-muted">Click canvas to write</span>
                 </button>
-              </div>
-
-              <div className="p-2 rounded-xl bg-panel/60 border border-line text-[10px] text-ink-muted leading-relaxed font-mono">
-                {activeTool === 'select' && 'Click shape to select, drag to reposition, use corner handles to resize.'}
-                {activeTool === 'text' && 'Click anywhere on canvas to immediately place a blinking text label.'}
-                {activeTool !== 'select' && activeTool !== 'text' && 'Click and drag on canvas to draw shape.'}
               </div>
             </div>
           )}

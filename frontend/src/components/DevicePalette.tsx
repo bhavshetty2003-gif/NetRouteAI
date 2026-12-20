@@ -12,25 +12,22 @@ export const DevicePalette: React.FC<DevicePaletteProps> = ({ onAddDevice }) => 
     e.dataTransfer.setData('text/plain', type);
   };
 
-  const devices: Array<{ type: DeviceType; name: string; subtitle: string; icon: React.ReactNode; specs: string }> = [
+  const devices: Array<{ type: DeviceType; name: string; icon: React.ReactNode; specs: string }> = [
     {
       type: 'router',
       name: 'Router',
-      subtitle: 'Drag into topology',
       icon: <RouterIcon size={44} />,
       specs: 'Cisco 2911 (8x Gi Ports)',
     },
     {
       type: 'switch',
       name: 'Switch',
-      subtitle: 'Drag into topology',
       icon: <SwitchIcon size={44} />,
       specs: 'Cisco 2960 (4x Fa Ports)',
     },
     {
       type: 'pc',
       name: 'PC',
-      subtitle: 'Drag into topology',
       icon: <PCIcon size={44} />,
       specs: 'Workstation (1x Fa Port)',
     },
@@ -43,7 +40,6 @@ export const DevicePalette: React.FC<DevicePaletteProps> = ({ onAddDevice }) => 
     >
       <div className="p-3.5 border-b border-line bg-panel/40">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-accent">Device Palette</h3>
-        <p className="text-[11px] text-ink-muted mt-0.5">Drag to canvas or click to add</p>
       </div>
 
       <div className="p-3 space-y-2.5 flex-1">
@@ -66,20 +62,10 @@ export const DevicePalette: React.FC<DevicePaletteProps> = ({ onAddDevice }) => 
                 </span>
                 <Plus className="w-3.5 h-3.5 text-accent group-hover:text-accent opacity-0 group-hover:opacity-100 transition-opacity" />
               </div>
-              <p className="text-[11px] text-ink-muted font-medium">{item.subtitle}</p>
               <p className="text-[10px] text-ink-muted font-mono truncate mt-0.5">{item.specs}</p>
             </div>
           </div>
         ))}
-
-        <div className="pt-4 border-t border-line/80">
-          <div className="p-2.5 rounded-lg bg-panel/40 border border-line text-[11px] text-ink-muted space-y-1">
-            <span className="font-semibold text-ink-soft block">Interaction Tips:</span>
-            <p>• Click to place device in canvas center</p>
-            <p>• Connect mode: click source then target</p>
-            <p>• Drag cable control points to adjust curves</p>
-          </div>
-        </div>
       </div>
     </div>
   );

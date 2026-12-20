@@ -4,7 +4,7 @@ import { Network } from 'lucide-react';
 
 export const AuthShell: React.FC<{
   title: string;
-  subtitle: string;
+  subtitle?: string;
   onClose?: () => void;
   children: React.ReactNode;
 }> = ({ title, subtitle, onClose, children }) => (
@@ -26,7 +26,7 @@ export const AuthShell: React.FC<{
         <Network className="w-6 h-6 text-accent" />
       </div>
       <h2 className="text-xl font-bold text-ink tracking-tight">{title}</h2>
-      <p className="text-xs text-ink-muted leading-relaxed">{subtitle}</p>
+      {subtitle && <p className="text-xs text-ink-muted leading-relaxed">{subtitle}</p>}
     </div>
 
     {children}
@@ -41,7 +41,6 @@ export const AuthField: React.FC<{
   onChange: (value: string) => void;
   placeholder?: string;
   error?: string | null;
-  hint?: string;
   autoComplete?: string;
   required?: boolean;
   inputMode?: 'text' | 'email' | 'tel' | 'numeric';
@@ -57,7 +56,6 @@ export const AuthField: React.FC<{
   onChange,
   placeholder,
   error,
-  hint,
   autoComplete,
   required = true,
   inputMode,
@@ -85,7 +83,7 @@ export const AuthField: React.FC<{
       min={min}
       max={max}
       aria-invalid={error ? true : undefined}
-      aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
+      aria-describedby={error ? `${id}-error` : undefined}
       className={[
         'w-full px-3 py-2 bg-panel border rounded-xl text-xs text-ink font-mono',
         'focus:outline-none transition-colors',
@@ -96,11 +94,7 @@ export const AuthField: React.FC<{
             : 'border-line/80 focus:border-accent',
       ].join(' ')}
     />
-    {error ? (
-      <p id={`${id}-error`} className="text-[11px] text-bad leading-snug">{error}</p>
-    ) : hint ? (
-      <p id={`${id}-hint`} className="text-[11px] text-ink-muted leading-snug">{hint}</p>
-    ) : null}
+    {error && <p id={`${id}-error`} className="text-[11px] text-bad leading-snug">{error}</p>}
   </div>
 );
 

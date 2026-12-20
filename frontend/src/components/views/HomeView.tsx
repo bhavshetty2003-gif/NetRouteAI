@@ -75,15 +75,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
       <main className="flex-1 flex flex-col w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-8 lg:py-12">
         <div className="text-center max-w-4xl mx-auto mb-10">
-          <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-accent-soft/80 border border-accent/40 text-accent text-xs font-mono mb-5 shadow-sm shadow-lift-strong">
-            <span className="w-2 h-2 rounded-full bg-accent animate-pulse" />
-            <span className="font-semibold tracking-wide">Visual Topology Simulation & AI Predictive Routing</span>
-          </div>
-
           <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black text-ink tracking-tight leading-[1.15]">
             Build, Configure & Simulate Networks{' '}
             <span className="text-transparent bg-clip-text bg-gradient-to-r from-accent via-info to-ok">
-              Visually with AI
+              Visually
             </span>
           </h1>
 
@@ -172,7 +167,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         : 'text-ink-muted hover:text-ink'
                     }`}
                   >
-                    AI Predictive
+                    Predictive Routing
                   </button>
                   <button
                     onClick={() => setActiveTabPreview('ospf')}
@@ -222,7 +217,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   </div>
                   <span className="font-bold text-ink text-xs">R1-2911</span>
                   <span className="text-[10px] text-accent font-semibold">
-                    {activeTabPreview === 'ai' ? 'AI path selected' : 'OSPF path selected'}
+                    {activeTabPreview === 'ai' ? 'Predicted path selected' : 'OSPF path selected'}
                   </span>
                 </div>
 
@@ -265,15 +260,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="flex items-center justify-between space-x-2 pb-2.5 border-b border-line text-xs font-mono text-ok font-semibold">
                   <span className="flex items-center space-x-2">
                     <Zap className="w-4 h-4 text-ok" />
-                    <span>Random Forest Model</span>
+                    <span>Live Link Metrics</span>
                   </span>
                 </div>
 
                 <dl className="mt-3 space-y-2 text-xs">
                   {[
-                    ['Predicts', 'Low / Medium / High congestion, from features read off the live link.'],
-                    ['Trained on', 'Rows collected by measuring pairs under four real network conditions.'],
-                    ['Ranks', 'Candidate paths by their measured latency, loss, jitter and throughput.'],
+                    ['Reads', 'Latency, jitter, loss and throughput from the live links.'],
+                    ['Samples', 'Figures come from measurements between deployed routers.'],
+                    ['Compares', 'OSPF and alternate paths on the same measured values.'],
                     ['Never does', 'Invent a figure. Anything it did not measure stays marked as such.'],
                   ].map(([term, detail]) => (
                     <div key={term} className="flex items-start gap-2">
@@ -340,8 +335,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
               },
               {
                 icon: Zap,
-                title: '4. Compare OSPF against AI',
-                body: 'The path OSPF actually forwards is read from the routers&apos; own routing tables, then compared with the one a Random Forest picks from measured link conditions.',
+                title: '4. Compare Routing Paths',
+                body: 'The path OSPF actually forwards is read from the routers&apos; own routing tables, then compared with an alternate path chosen from measured link conditions.',
               },
             ].map(({ icon: Icon, title, body }) => (
               <li
@@ -386,9 +381,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <div className="w-9 h-9 rounded-xl bg-ok-soft border border-ok/30 flex items-center justify-center text-ok">
               <Zap className="w-5 h-5" />
             </div>
-            <h3 className="text-sm font-bold text-ink font-sans">OSPF vs AI Path Routing</h3>
+            <h3 className="text-sm font-bold text-ink font-sans">Path Comparison</h3>
             <p className="text-xs text-ink-muted leading-relaxed">
-              Compare the path OSPF actually forwards against the one a Random Forest picks, on latency,
+              Compare the path OSPF actually forwards against an alternate path, on latency,
               jitter, loss, hop count and throughput.
             </p>
           </div>
@@ -408,8 +403,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
       <footer className="py-6 border-t border-line/80 bg-panel/60 text-xs text-ink-muted font-mono text-center">
         <div className="max-w-[1440px] mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>NetRouteAI • Visual Network Topology Designer & AI Packet Simulator</span>
-          <span className="text-ink-muted">RFC 2328 OSPF • FRRouting • Cisco IOS Compatible</span>
+          <span>NetRouteAI • Visual Network Topology Designer & Packet Simulator</span>
         </div>
       </footer>
 

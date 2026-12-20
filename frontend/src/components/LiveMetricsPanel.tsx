@@ -172,32 +172,20 @@ export const LiveMetricsPanel: React.FC<LiveMetricsPanelProps> = ({
   const ospf = data?.ospf;
 
   const readings: Reading[] = [
-    reading('Latency', e2e?.latency_ms ?? null, Clock, ' ms', 'accent', e2e?.command),
+    reading('Latency', e2e?.latency_ms ?? null, Clock, ' ms', 'accent'),
     reading('Jitter', e2e?.jitter_ms ?? null, Activity, ' ms', 'muted'),
     reading('Packet Loss', e2e?.packet_loss_percent ?? null, XCircle, ' %',
-      e2e?.packet_loss_percent ? 'bad' : 'ok',
-      e2e?.packets_sent
-        ? `${e2e.packets_received} of ${e2e.packets_sent} replies` +
-          (e2e.loss_resolution_percent
-            ? ` — smallest loss this sample can show is ${e2e.loss_resolution_percent}%`
-            : '')
-        : undefined),
+      e2e?.packet_loss_percent ? 'bad' : 'ok'),
     reading('Hop Count', e2e?.hop_count ?? null, LinkIcon, ''),
     reading(
       'Path Cost',
       ospf?.computed?.least_cost ?? ospf?.computed?.total_cost ?? null,
       BarChart3,
       '',
-      'accent',
-      ospf?.computed?.least_cost != null && ospf?.computed?.total_cost != null
-        ? ospf.computed.least_cost === ospf.computed.total_cost
-          ? 'least cost (Dijkstra over live ip ospf costs); the live path is that path'
-          : `least cost by Dijkstra over live ip ospf costs; the live path costs ${ospf.computed.total_cost}`
-        : 'sum of the live ip ospf costs on the path'
+      'accent'
     ),
-    reading('Min Link Speed', ospf?.computed?.bandwidth ?? null, Wifi, ' Mbps', 'accent',
-      ospf?.computed?.bandwidth_basis),
-    reading('Throughput', throughput?.mbps ?? null, Gauge, ' Mbps', 'accent', throughput?.basis),
+    reading('Min Link Speed', ospf?.computed?.bandwidth ?? null, Wifi, ' Mbps', 'accent'),
+    reading('Throughput', throughput?.mbps ?? null, Gauge, ' Mbps', 'accent'),
   ];
 
   const sent = packets.length;
@@ -307,7 +295,7 @@ export const LiveMetricsPanel: React.FC<LiveMetricsPanelProps> = ({
       {measured && ospf && (
         <div className="mt-4 pt-3 border-t border-line">
           <h3 className="text-xs font-semibold text-ink-muted uppercase tracking-wider mb-2">
-            Path measured
+            Path
           </h3>
           <p className="text-xs font-mono text-ink-soft break-words leading-relaxed">
             {ospf.path.join(' -> ')}
@@ -334,7 +322,7 @@ export const LiveMetricsPanel: React.FC<LiveMetricsPanelProps> = ({
 
       <div className="mt-4 pt-3 border-t border-line">
         <h3 className="text-xs font-semibold text-ink-muted uppercase tracking-wider mb-2">
-          Canvas animation
+          Packets
         </h3>
         <div className="grid grid-cols-2 gap-2">
           <div className="flex items-center justify-between p-2 rounded-lg border border-line bg-panel">
